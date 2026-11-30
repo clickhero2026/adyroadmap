@@ -80,7 +80,44 @@ export const tarefas = pgTable("tarefas", {
   iniciadaEm: date("iniciada_em"),
   concluidaEm: date("concluida_em"),
   link: text("link"),
+  // O que fazer e critérios de aceite. Obrigatória para enviar a tarefa aos agentes.
+  descricao: text("descricao"),
+  // Etapa no time de agentes (ver ETAPAS_AGENTE em src/lib/rotulos.ts). Nulo = fora do time.
+  // Separada do status para não mexer na conta de % do roadmap.
+  etapaAgente: text("etapa_agente"),
+  // Agente que está com a tarefa agora (ex.: backend).
+  agente: text("agente"),
   criadaEm: timestamp("criada_em", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ---------- Time de agentes ----------
+
+// Histórico da tarefa: comentários do Rafael e registros dos agentes.
+export const tarefaEventos = pgTable("tarefa_eventos", {
+  id: serial("id").primaryKey(),
+  tarefaId: integer("tarefa_id")
+    .notNull()
+    .references(() => tarefas.id, { onDelete: "cascade" }),
+  autor: text("autor").notNull(), // nome da pessoa ou do agente
+  tipo: text("tipo").notNull(), // comentario | registro | envio | aprovacao | ajuste | retirada
+  texto: text("texto").notNull(),
+  criadoEm: timestamp("criado_em", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Um cartão por agente na tela Time. Atualizado pelo orquestrador a cada volta.
+export const agentes = pgTable("agentes", {
+  nome: text("nome").primaryKey(), // orquestrador | backend | frontend | revisor
+  tarefaId: integer("tarefa_id").references(() => tarefas.id, { onDelete: "set null" }),
+  acao: text("acao"),
+  atualizadoEm: timestamp("atualizado_em", { withTimezone: true }),
+});
+
+// Linha única (id = 1): pausa geral e último contato do orquestrador.
+export const agentesEstado = pgTable("agentes_estado", {
+  id: integer("id").primaryKey().default(1),
+  pausado: boolean("pausado").notNull().default(false),
+  ultimoContato: timestamp("ultimo_contato", { withTimezone: true }),
+  erro: text("erro"), // último problema informado (ex.: token do GitHub recusado)
 });
 
 export const usuarios = pgTable("usuarios", {

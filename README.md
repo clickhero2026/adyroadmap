@@ -79,4 +79,27 @@ Todas pedem `Authorization: Bearer $API_TOKEN`.
 | GET | `/api/objetivos` | Áreas e objetivos com %, status e fase |
 | GET | `/api/tarefas?objetivo_id=N` | Tarefas com situação |
 | POST | `/api/tarefas` | Cria: `{objetivo_id, titulo, peso?, prazo?, responsavel?, status?, link?}` |
-| GET/PATCH/DELETE | `/api/tarefas/:id` | Lê, altera ou exclui uma tarefa |
+| GET/PATCH/DELETE | `/api/tarefas/:id` | Lê, altera ou exclui uma tarefa (aceita `descricao`) |
+
+## Time de agentes
+
+O painel é a tela do time de agentes (Claude Code na VPS). O fluxo:
+
+1. Na tarefa, o Rafael escreve a **descrição e os critérios de aceite**, define o prazo e clica **Enviar para os agentes**.
+2. O orquestrador escreve a spec no histórico e muda a etapa para **Spec para aprovar**.
+3. O Rafael clica **Aprovar spec** (ou **Pedir ajuste**, com comentário). Só depois da aprovação os agentes podem programar.
+4. Os agentes programam, revisam e abrem o PR para `hmg`. A etapa vira **PR pronto para validar** e o status, Em validação.
+5. O Rafael testa, faz o merge e marca a tarefa como Concluída (ela sai do time sozinha).
+
+A etapa do agente fica separada do status, e só estas etapas mexem no status: Spec aprovada, Programando, Em revisão e Ajuste pedido levam para Fazendo; PR pronto para validar leva para Em validação; Precisa de você leva para Bloqueada.
+A tela **Time** mostra os agentes, o que espera o Rafael e o botão de pausa. Se o orquestrador informar um erro (por exemplo, token do GitHub recusado), aparece uma faixa vermelha no topo de todas as telas.
+
+Rotas do orquestrador, com `Authorization: Bearer $AGENTES_API_TOKEN` (o `API_TOKEN` não vale aqui, e este token não vale nas outras rotas):
+
+| Método | Rota | O quê |
+| --- | --- | --- |
+| GET | `/api/agentes/fila` | `{pausado, tarefas}`: tarefas na vez dos agentes, cada uma com `eventos` (histórico). Pausado: lista vazia |
+| GET | `/api/agentes/tarefas/:id` | Tarefa com histórico |
+| PATCH | `/api/agentes/tarefas/:id` | `{etapa, agente?, link?, texto?, autor?}`. Etapas: `spec`, `aguardando_ok`, `codando`, `em_revisao`, `pronto_validar` (exige link do PR), `bloqueado` |
+| POST | `/api/agentes/tarefas/:id/eventos` | `{autor, texto}`: registra no histórico (spec, resumo do PR, dúvida) |
+| POST | `/api/agentes/batida` | `{agentes: [{nome, tarefa_id, acao}], erro}`: sinal de vida a cada volta. Responde `{pausado}`. `erro: null` limpa o alerta |

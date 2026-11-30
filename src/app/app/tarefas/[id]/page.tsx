@@ -1,9 +1,10 @@
 import { exigirAdmin } from "@/lib/auth";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { buscarTarefa, listarAreas, listarObjetivos } from "@/lib/dados";
+import { buscarTarefa, listarAreas, listarEventos, listarObjetivos } from "@/lib/dados";
 import { PESOS, SITUACAO_TAREFA, STATUS_TAREFA, dataBR } from "@/lib/rotulos";
 import { EscolhaObjetivo } from "@/components/EscolhaObjetivo";
+import { AgentesTarefa } from "@/components/AgentesTarefa";
 import { acaoExcluirTarefa, acaoSalvarTarefa } from "../../actions";
 
 export default async function EditarTarefa({
@@ -18,7 +19,7 @@ export default async function EditarTarefa({
   const { erro, voltar: v } = await searchParams;
   // Volta para o quadro (com o filtro que estava) ou para o objetivo de onde veio.
   const voltar = v && v.startsWith("/app/") ? v : "/app/tarefas";
-  const [t, objetivos, areas] = await Promise.all([buscarTarefa(id), listarObjetivos(), listarAreas()]);
+  const [t, objetivos, areas, eventos] = await Promise.all([buscarTarefa(id), listarObjetivos(), listarAreas(), listarEventos(id)]);
   if (!t) notFound();
   const sit = SITUACAO_TAREFA[t.situacao];
   return (
@@ -76,6 +77,16 @@ export default async function EditarTarefa({
           </label>
         </div>
         <label>
+          Descrição e critérios de aceite
+          <textarea
+            name="descricao"
+            rows={6}
+            maxLength={10000}
+            defaultValue={t.descricao ?? ""}
+            placeholder={"O que precisa ser feito e por quê.\n\nPronto quando:\n- ...\n- ..."}
+          />
+        </label>
+        <label>
           Link (PR, commit ou documento)
           <input name="link" type="url" defaultValue={t.link ?? ""} placeholder="https://" />
         </label>
@@ -90,6 +101,7 @@ export default async function EditarTarefa({
           )}
         </div>
       </form>
+      <AgentesTarefa t={t} eventos={eventos} voltar={voltar} />
       <form action={acaoExcluirTarefa}>
         <input type="hidden" name="id" value={t.id} />
         <input type="hidden" name="_voltar" value={voltar} />

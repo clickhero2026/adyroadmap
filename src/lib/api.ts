@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { tokenApiValido } from "./auth";
+import { tokenAgentesValido, tokenApiValido } from "./auth";
 import { ErroValidacao } from "./dados";
 
 /** Envolve uma rota da API: confere o token e traduz erros de validação em 400. */
-export function rotaApi<A extends unknown[]>(fn: (req: Request, ...args: A) => Promise<unknown>) {
+export function rotaApi<A extends unknown[]>(fn: (req: Request, ...args: A) => Promise<unknown>, conferir = tokenApiValido) {
   return async (req: Request, ...args: A) => {
-    if (!tokenApiValido(req)) return NextResponse.json({ erro: "não autorizado" }, { status: 401 });
+    if (!conferir(req)) return NextResponse.json({ erro: "não autorizado" }, { status: 401 });
     try {
       const out = await fn(req, ...args);
       return out instanceof Response ? out : NextResponse.json(out);
@@ -15,4 +15,9 @@ export function rotaApi<A extends unknown[]>(fn: (req: Request, ...args: A) => P
       throw e;
     }
   };
+}
+
+/** Rotas do orquestrador do time de agentes: só aceitam o AGENTES_API_TOKEN. */
+export function rotaAgentes<A extends unknown[]>(fn: (req: Request, ...args: A) => Promise<unknown>) {
+  return rotaApi(fn, tokenAgentesValido);
 }

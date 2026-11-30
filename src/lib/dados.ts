@@ -1,7 +1,7 @@
 // Leitura das views e escrita nas tabelas. Usado pelas telas, pelas server actions e pela API.
 import { db } from "./db";
 import { hashSenha } from "../../scripts/lib/senha.mjs";
-import { STATUS_TAREFA, type StatusTarefa } from "./rotulos";
+import { ETAPAS_AGENTE, STATUS_TAREFA, type EtapaAgente, type StatusTarefa } from "./rotulos";
 
 export type Area = { id: number; nome: string; ordem: number; icone: string | null; pct: number; objetivos: number; entregues: number };
 
@@ -50,6 +50,9 @@ export type Tarefa = {
   link: string | null;
   situacao: string;
   sem_prazo: boolean;
+  descricao: string | null;
+  etapa_agente: EtapaAgente | null;
+  agente: string | null;
 };
 
 export async function listarAreas() {
@@ -79,21 +82,23 @@ export async function buscarObjetivo(id: number) {
   return o ?? null;
 }
 
+// Colunas novas (descrição e etapa dos agentes) vêm da tabela; a view v_tarefas guarda as colunas de quando foi criada.
+const camposTarefa = () => db()`t.id, t.objetivo_id, o.nome AS objetivo_nome, t.titulo, t.status, t.peso, t.responsavel,
+           t.prazo, t.iniciada_em, t.concluida_em, t.link, t.situacao, t.sem_prazo, tt.descricao, tt.etapa_agente, tt.agente`;
+
 export async function listarTarefas(filtro: { objetivoId?: number } = {}) {
   const sql = db();
   return sql<Tarefa[]>`
-    SELECT t.id, t.objetivo_id, o.nome AS objetivo_nome, t.titulo, t.status, t.peso, t.responsavel,
-           t.prazo, t.iniciada_em, t.concluida_em, t.link, t.situacao, t.sem_prazo
-    FROM v_tarefas t JOIN objetivos o ON o.id = t.objetivo_id
+    SELECT ${camposTarefa()}
+    FROM v_tarefas t JOIN objetivos o ON o.id = t.objetivo_id JOIN tarefas tt ON tt.id = t.id
     WHERE ${filtro.objetivoId ? sql`t.objetivo_id = ${filtro.objetivoId}` : sql`TRUE`}
     ORDER BY t.prazo NULLS LAST, t.id`;
 }
 
 export async function buscarTarefa(id: number) {
   const [t] = await db()<Tarefa[]>`
-    SELECT t.id, t.objetivo_id, o.nome AS objetivo_nome, t.titulo, t.status, t.peso, t.responsavel,
-           t.prazo, t.iniciada_em, t.concluida_em, t.link, t.situacao, t.sem_prazo
-    FROM v_tarefas t JOIN objetivos o ON o.id = t.objetivo_id WHERE t.id = ${id}`;
+    SELECT ${camposTarefa()}
+    FROM v_tarefas t JOIN objetivos o ON o.id = t.objetivo_id JOIN tarefas tt ON tt.id = t.id WHERE t.id = ${id}`;
   return t ?? null;
 }
 
@@ -146,6 +151,7 @@ export type DadosTarefa = {
   responsavel?: unknown;
   prazo?: unknown;
   link?: unknown;
+  descricao?: unknown;
 };
 
 function normalizarTarefa(d: DadosTarefa, parcial: boolean) {
@@ -172,6 +178,7 @@ function normalizarTarefa(d: DadosTarefa, parcial: boolean) {
   if (d.responsavel !== undefined) out.responsavel = texto(d.responsavel, 100);
   if (d.prazo !== undefined) out.prazo = data(d.prazo, "Prazo");
   if (d.link !== undefined) out.link = link(d.link);
+  if (d.descricao !== undefined) out.descricao = texto(d.descricao, 10000);
   return out;
 }
 
@@ -204,6 +211,10 @@ export async function atualizarTarefa(id: number, d: DadosTarefa) {
   const status = (v.status as string) ?? atual.status;
   conferirPrazo(status, "prazo" in v ? v.prazo : atual.prazo);
   const sql = db();
+  // Concluída ou cancelada sai do time de agentes.
+  if (["concluida", "cancelada"].includes(status) && atual.etapa_agente) {
+    Object.assign(v, { etapa_agente: null, agente: null });
+  }
   if (Object.keys(v).length) await sql`UPDATE tarefas SET ${sql(v)} WHERE id = ${id}`;
   await sql`UPDATE tarefas SET ${DATAS_POR_STATUS(status)} WHERE id = ${id}`;
 }
@@ -416,3 +427,218 @@ export async function resumoRoadmap(desde: string) {
   return { desde, saude, fazendo, validacao, concluidas, entregues, atrasados };
 }
 export type Resumo = Awaited<ReturnType<typeof resumoRoadmap>>;
+
+// ---------- time de agentes ----------
+// O painel é a tela do time: o Rafael envia, aprova e pede ajuste; o orquestrador (na VPS) lê a fila e
+// registra o andamento pela API /api/agentes. Toda mudança de etapa vira um evento no histórico.
+
+export type Evento = { id: number; tarefa_id: number; autor: string; tipo: string; texto: string; criado_em: string };
+
+const TIPOS_EVENTO = new Set(["comentario", "registro", "envio", "aprovacao", "ajuste", "retirada"]);
+
+export async function listarEventos(tarefaId: number) {
+  return db()<Evento[]>`
+    SELECT id, tarefa_id, autor, tipo, texto, criado_em::text FROM tarefa_eventos
+    WHERE tarefa_id = ${tarefaId} ORDER BY criado_em, id`;
+}
+
+export async function registrarEvento(tarefaId: number, autor: unknown, tipo: string, textoBruto: unknown) {
+  const a = texto(autor, 60);
+  if (!a) throw new ErroValidacao("Informe o autor do registro");
+  if (!TIPOS_EVENTO.has(tipo)) throw new ErroValidacao("Tipo de registro inválido");
+  const t = texto(textoBruto, 20000);
+  if (!t) throw new ErroValidacao("Escreva o texto do registro");
+  const [existe] = await db()`SELECT 1 FROM tarefas WHERE id = ${tarefaId}`;
+  if (!existe) throw new ErroValidacao("Tarefa não encontrada");
+  await db()`INSERT INTO tarefa_eventos (tarefa_id, autor, tipo, texto) VALUES (${tarefaId}, ${a}, ${tipo}, ${t})`;
+}
+
+// Status do roadmap que acompanha cada etapa. Etapas sem entrada não mexem no status.
+const STATUS_DA_ETAPA: Partial<Record<EtapaAgente, StatusTarefa>> = {
+  aprovada: "fazendo",
+  codando: "fazendo",
+  em_revisao: "fazendo",
+  ajuste: "fazendo",
+  pronto_validar: "em_validacao",
+  bloqueado: "bloqueada",
+};
+
+async function tarefaComAgentes(id: number) {
+  const t = await buscarTarefa(id);
+  if (!t) throw new ErroValidacao("Tarefa não encontrada");
+  return t;
+}
+
+async function mudarEtapa(t: Tarefa, etapa: EtapaAgente | null, extra: { agente?: string | null; link?: string | null } = {}) {
+  const status = etapa ? STATUS_DA_ETAPA[etapa] : undefined;
+  // Passa por atualizarTarefa para valer a mesma regra de prazo e de datas de início/conclusão.
+  if (status && status !== t.status) await atualizarTarefa(t.id, { status });
+  const v: Record<string, unknown> = { etapa_agente: etapa };
+  if (extra.agente !== undefined) v.agente = extra.agente;
+  if (extra.link !== undefined) v.link = extra.link;
+  const sql = db();
+  await sql`UPDATE tarefas SET ${sql(v)} WHERE id = ${t.id}`;
+}
+
+/** A spec desta rodada foi aprovada? (aprovação depois do último envio) */
+async function specAprovada(id: number) {
+  const [r] = await db()<{ ok: boolean }[]>`
+    SELECT EXISTS (
+      SELECT 1 FROM tarefa_eventos a
+      WHERE a.tarefa_id = ${id} AND a.tipo = 'aprovacao'
+        AND a.id > COALESCE((SELECT max(e.id) FROM tarefa_eventos e WHERE e.tarefa_id = ${id} AND e.tipo = 'envio'), 0)
+    ) AS ok`;
+  return r.ok;
+}
+
+/** Rafael manda a tarefa para o time. Precisa de descrição (com critérios de aceite) e prazo. */
+export async function enviarParaAgentes(id: number, autor: string, obs?: unknown) {
+  const t = await tarefaComAgentes(id);
+  if (t.etapa_agente) throw new ErroValidacao("A tarefa já está com os agentes");
+  if (["concluida", "cancelada"].includes(t.status)) throw new ErroValidacao("Tarefa concluída ou cancelada não vai para os agentes");
+  if (!t.descricao) throw new ErroValidacao("Escreva a descrição e os critérios de aceite antes de enviar para os agentes");
+  if (!t.prazo) throw new ErroValidacao("Defina o prazo antes de enviar para os agentes");
+  await mudarEtapa(t, "na_fila", { agente: null });
+  await registrarEvento(id, autor, "envio", texto(obs, 5000) ?? "Enviada para os agentes");
+}
+
+/** Rafael aprova a spec; o orquestrador começa a programar na próxima volta. */
+export async function aprovarSpec(id: number, autor: string, obs?: unknown) {
+  const t = await tarefaComAgentes(id);
+  if (t.etapa_agente !== "aguardando_ok") throw new ErroValidacao("Não há spec esperando aprovação nesta tarefa");
+  await mudarEtapa(t, "aprovada");
+  await registrarEvento(id, autor, "aprovacao", texto(obs, 5000) ?? "Spec aprovada");
+}
+
+/** Rafael pede ajuste (na spec, no PR ou respondendo a uma dúvida). O texto é obrigatório. */
+export async function pedirAjuste(id: number, autor: string, pedido: unknown) {
+  const t = await tarefaComAgentes(id);
+  if (!t.etapa_agente || ETAPAS_AGENTE[t.etapa_agente].vez !== "rafael") {
+    throw new ErroValidacao("A tarefa não está esperando você");
+  }
+  const txt = texto(pedido, 20000);
+  if (!txt) throw new ErroValidacao("Escreva o que precisa ser ajustado");
+  await mudarEtapa(t, "ajuste");
+  await registrarEvento(id, autor, "ajuste", txt);
+}
+
+/** Tira a tarefa do time. O status do roadmap fica como está. */
+export async function tirarDosAgentes(id: number, autor: string) {
+  const t = await tarefaComAgentes(id);
+  if (!t.etapa_agente) throw new ErroValidacao("A tarefa não está com os agentes");
+  await mudarEtapa(t, null, { agente: null });
+  await db()`UPDATE agentes SET tarefa_id = NULL WHERE tarefa_id = ${id}`;
+  await registrarEvento(id, autor, "retirada", "Tirada dos agentes");
+}
+
+// Etapas que o orquestrador pode gravar. Aprovar e pedir ajuste são só do Rafael.
+const ETAPAS_DO_AGENTE = new Set<EtapaAgente>(["spec", "aguardando_ok", "codando", "em_revisao", "pronto_validar", "bloqueado"]);
+const ANTES_DA_APROVACAO = new Set<EtapaAgente>(["spec", "aguardando_ok", "bloqueado"]);
+
+export type DadosEtapaAgente = { etapa?: unknown; agente?: unknown; link?: unknown; texto?: unknown; autor?: unknown };
+
+/** Orquestrador muda a etapa. Sem spec aprovada não passa de "Spec para aprovar". */
+export async function etapaPeloAgente(id: number, d: DadosEtapaAgente) {
+  const t = await tarefaComAgentes(id);
+  const etapa = String(d.etapa ?? "") as EtapaAgente;
+  if (!ETAPAS_DO_AGENTE.has(etapa)) throw new ErroValidacao("Etapa inválida para o agente");
+  if (!t.etapa_agente) throw new ErroValidacao("A tarefa não está com os agentes");
+  if (ETAPAS_AGENTE[t.etapa_agente].vez !== "agentes") throw new ErroValidacao("A tarefa está esperando o Rafael");
+  if (!ANTES_DA_APROVACAO.has(etapa) && !(await specAprovada(id))) {
+    throw new ErroValidacao("A spec ainda não foi aprovada pelo Rafael");
+  }
+  const novoLink = d.link !== undefined ? link(d.link) : undefined;
+  if (etapa === "pronto_validar" && !(novoLink ?? t.link)) throw new ErroValidacao("Informe o link do PR");
+  const agente = d.agente !== undefined ? texto(d.agente, 40) : undefined;
+  await mudarEtapa(t, etapa, { agente, link: novoLink });
+  const txt = texto(d.texto, 20000);
+  if (txt) await registrarEvento(id, d.autor ?? agente ?? "orquestrador", "registro", txt);
+}
+
+export type TarefaFila = Tarefa & { eventos: Evento[] };
+
+/** O que o orquestrador deve pegar agora. Com o time pausado, a fila vem vazia. */
+export async function filaDosAgentes() {
+  const estado = await estadoAgentes();
+  if (estado.pausado) return { pausado: true, tarefas: [] as TarefaFila[] };
+  const vezAgentes = Object.entries(ETAPAS_AGENTE).filter(([, e]) => e.vez === "agentes").map(([k]) => k);
+  const sql = db();
+  const tarefas = await sql<Tarefa[]>`
+    SELECT ${camposTarefa()}
+    FROM v_tarefas t JOIN objetivos o ON o.id = t.objetivo_id JOIN tarefas tt ON tt.id = t.id
+    WHERE tt.etapa_agente IN ${sql(vezAgentes)}
+    ORDER BY t.prazo NULLS LAST, t.id`;
+  const comEventos = await Promise.all(tarefas.map(async (t) => ({ ...t, eventos: await listarEventos(t.id) })));
+  return { pausado: false, tarefas: comEventos };
+}
+
+export type EstadoAgentes = { pausado: boolean; ultimo_contato: string | null; erro: string | null };
+export type CartaoAgente = { nome: string; tarefa_id: number | null; tarefa_titulo: string | null; acao: string | null; atualizado_em: string | null };
+
+export async function estadoAgentes() {
+  const [e] = await db()<EstadoAgentes[]>`SELECT pausado, ultimo_contato::text, erro FROM agentes_estado WHERE id = 1`;
+  return e ?? { pausado: false, ultimo_contato: null, erro: null };
+}
+
+export async function pausarAgentes(pausado: boolean) {
+  await db()`INSERT INTO agentes_estado (id, pausado) VALUES (1, ${pausado}) ON CONFLICT (id) DO UPDATE SET pausado = EXCLUDED.pausado`;
+}
+
+export type DadosBatida = { agentes?: unknown; erro?: unknown };
+const NOME_AGENTE = /^[a-z0-9_-]{2,40}$/;
+
+/** Sinal de vida do orquestrador, com o que cada agente está fazendo e o último erro (ou nenhum). */
+export async function registrarBatida(d: DadosBatida) {
+  const lista = d.agentes === undefined ? [] : d.agentes;
+  if (!Array.isArray(lista)) throw new ErroValidacao("agentes deve ser uma lista");
+  const linhas = lista.map((a) => {
+    const nome = String((a as { nome?: unknown })?.nome ?? "");
+    if (!NOME_AGENTE.test(nome)) throw new ErroValidacao(`Nome de agente inválido: ${nome}`);
+    const tid = (a as { tarefa_id?: unknown }).tarefa_id;
+    const tarefa_id = tid === undefined || tid === null || tid === "" ? null : Number(tid);
+    if (tarefa_id !== null && (!Number.isInteger(tarefa_id) || tarefa_id <= 0)) throw new ErroValidacao("tarefa_id inválido");
+    return { nome, tarefa_id, acao: texto((a as { acao?: unknown }).acao, 300) };
+  });
+  const sql = db();
+  await sql.begin(async (tx) => {
+    await tx`INSERT INTO agentes_estado (id) VALUES (1) ON CONFLICT (id) DO NOTHING`;
+    await tx`UPDATE agentes_estado SET ultimo_contato = now(), erro = ${texto(d.erro, 1000)} WHERE id = 1`;
+    for (const l of linhas) {
+      // Tarefa apagada no meio do caminho não derruba a batida.
+      const [existe] = l.tarefa_id ? await tx`SELECT 1 FROM tarefas WHERE id = ${l.tarefa_id}` : [true];
+      const tarefa_id = existe ? l.tarefa_id : null;
+      await tx`
+        INSERT INTO agentes (nome, tarefa_id, acao, atualizado_em) VALUES (${l.nome}, ${tarefa_id}, ${l.acao}, now())
+        ON CONFLICT (nome) DO UPDATE SET tarefa_id = EXCLUDED.tarefa_id, acao = EXCLUDED.acao, atualizado_em = now()`;
+    }
+  });
+  return { pausado: (await estadoAgentes()).pausado };
+}
+
+/** Tudo o que a tela Time mostra. */
+export async function painelDoTime() {
+  const sql = db();
+  const [estado, cartoes, tarefas] = await Promise.all([
+    estadoAgentes(),
+    sql<CartaoAgente[]>`
+      SELECT a.nome, a.tarefa_id, t.titulo AS tarefa_titulo, a.acao, a.atualizado_em::text
+      FROM agentes a LEFT JOIN tarefas t ON t.id = a.tarefa_id
+      ORDER BY array_position(ARRAY['orquestrador', 'backend', 'frontend', 'revisor'], a.nome), a.nome`,
+    sql<Tarefa[]>`
+      SELECT ${camposTarefa()}
+      FROM v_tarefas t JOIN objetivos o ON o.id = t.objetivo_id JOIN tarefas tt ON tt.id = t.id
+      WHERE tt.etapa_agente IS NOT NULL
+      ORDER BY t.prazo NULLS LAST, t.id`,
+  ]);
+  return { estado, cartoes, tarefas };
+}
+
+/** Para o topo de todas as telas do admin: problema informado pelos agentes e quantas tarefas esperam o Rafael. */
+export async function alertaDosAgentes() {
+  const vezRafael = Object.entries(ETAPAS_AGENTE).filter(([, e]) => e.vez === "rafael").map(([k]) => k);
+  const sql = db();
+  const [r] = await sql<{ erro: string | null; esperando: number }[]>`
+    SELECT (SELECT erro FROM agentes_estado WHERE id = 1) AS erro,
+           (SELECT count(*)::int FROM tarefas WHERE etapa_agente IN ${sql(vezRafael)}) AS esperando`;
+  return r;
+}

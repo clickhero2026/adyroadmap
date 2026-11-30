@@ -63,12 +63,20 @@ export async function exigirAdmin(): Promise<Usuario> {
 /** Primeira tela depois do login, conforme o perfil. */
 export const inicioDe = (u: Usuario) => (u.papel === "admin" ? "/app/tarefas" : "/app/roadmap");
 
-/** Token da API (Authorization: Bearer ...), para o Claude e scripts. */
-export function tokenApiValido(req: Request) {
-  const token = process.env.API_TOKEN;
+function tokenValido(req: Request, token: string | undefined) {
   if (!token || token.length < 32) return false;
   const h = req.headers.get("authorization") ?? "";
   const recebido = Buffer.from(h.replace(/^Bearer\s+/i, ""));
   const esperado = Buffer.from(token);
   return recebido.length === esperado.length && timingSafeEqual(recebido, esperado);
+}
+
+/** Token da API (Authorization: Bearer ...), para o Claude e scripts. */
+export function tokenApiValido(req: Request) {
+  return tokenValido(req, process.env.API_TOKEN);
+}
+
+/** Token do orquestrador do time de agentes. Separado do API_TOKEN e só vale nas rotas /api/agentes. */
+export function tokenAgentesValido(req: Request) {
+  return tokenValido(req, process.env.AGENTES_API_TOKEN);
 }
