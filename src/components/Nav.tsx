@@ -11,11 +11,13 @@ export const CONFIGURACOES = [
 
 const ITENS = [
   ["/app/tarefas", "Tarefas", true],
+  ["/app/time", "Time", true],
   ["/app/diretores", "Diretores", false],
   ["/app/roadmap", "Roadmap interno", false],
 ] as const;
 
-export function Nav({ admin }: { admin: boolean }) {
+/** `esperando`: tarefas dos agentes que precisam do Rafael (aparece ao lado de "Time"). */
+export function Nav({ admin, esperando = 0 }: { admin: boolean; esperando?: number }) {
   const p = usePathname();
   const emConfig = CONFIGURACOES.some(([href]) => p.startsWith(href));
   return (
@@ -23,6 +25,7 @@ export function Nav({ admin }: { admin: boolean }) {
       {ITENS.filter(([, , soAdmin]) => admin || !soAdmin).map(([href, nome]) => (
         <Link key={href} href={href} aria-current={p.startsWith(href) ? "page" : undefined}>
           {nome}
+          {href === "/app/time" && esperando > 0 && <span className="contador"> {esperando}</span>}
         </Link>
       ))}
       {admin && (

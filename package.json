@@ -9,7 +9,7 @@
     "db:migrate": "node scripts/migrate.mjs",
     "db:seed": "node scripts/seed.mjs",
     "user:add": "node scripts/add-user.mjs",
-    "test": "node --test \"tests/*.test.mjs\"",
+    "test": "node --import tsx --test --test-concurrency=1 \"tests/*.test.mjs\"",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

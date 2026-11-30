@@ -96,3 +96,35 @@ export const COR_SAUDE: Record<string, { nome: string; emoji: string; frase: str
   amarelo: { nome: "Atenção", emoji: "🟡", frase: "Roadmap pede atenção" },
   vermelho: { nome: "Crítico", emoji: "🔴", frase: "Roadmap com atrasos importantes" },
 };
+
+// ---------- Time de agentes ----------
+
+/**
+ * Etapas de uma tarefa no time de agentes. `vez` diz quem precisa agir:
+ * "agentes" (o orquestrador pega na próxima volta) ou "rafael" (espera alguém no painel).
+ * A lista de chaves precisa bater com a CHECK da migration 0009_agentes.
+ */
+export const ETAPAS_AGENTE = {
+  na_fila: { nome: "Na fila", vez: "agentes", cor: "mute" },
+  spec: { nome: "Escrevendo a spec", vez: "agentes", cor: "ok" },
+  aguardando_ok: { nome: "Spec para aprovar", vez: "rafael", cor: "warn" },
+  aprovada: { nome: "Spec aprovada", vez: "agentes", cor: "ok" },
+  codando: { nome: "Programando", vez: "agentes", cor: "ok" },
+  em_revisao: { nome: "Em revisão", vez: "agentes", cor: "ok" },
+  ajuste: { nome: "Ajuste pedido", vez: "agentes", cor: "ok" },
+  pronto_validar: { nome: "PR pronto para validar", vez: "rafael", cor: "done" },
+  bloqueado: { nome: "Precisa de você", vez: "rafael", cor: "late" },
+} as const;
+export type EtapaAgente = keyof typeof ETAPAS_AGENTE;
+
+export const NOMES_AGENTES: Record<string, string> = {
+  orquestrador: "Orquestrador",
+  backend: "Backend",
+  frontend: "Frontend",
+  revisor: "Revisor/QA",
+};
+
+export function dataHoraBR(d: string | Date | null | undefined) {
+  if (!d) return "";
+  return new Date(d).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}

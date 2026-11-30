@@ -18,6 +18,12 @@ import {
   excluirUsuario,
   marcarEntregue,
   salvarObjetivo,
+  aprovarSpec,
+  enviarParaAgentes,
+  pausarAgentes,
+  pedirAjuste,
+  registrarEvento,
+  tirarDosAgentes,
 } from "@/lib/dados";
 
 function voltar(destino: string, erro?: string): never {
@@ -88,6 +94,40 @@ export async function acaoSalvarTarefa(form: FormData) {
 export async function acaoExcluirTarefa(form: FormData) {
   const id = Number(form.get("id"));
   await tentar(destinoDe(form, "/app/tarefas"), () => excluirTarefa(id));
+}
+
+// ---------- time de agentes ----------
+
+/** Ações da tela da tarefa: gravam e voltam para a própria tarefa (com o "voltar" de antes). */
+async function naTarefa(form: FormData, fn: (id: number, autor: string) => Promise<unknown>) {
+  const eu = await exigirAdmin();
+  const id = Number(form.get("id"));
+  const destino = `/app/tarefas/${id}?voltar=${encodeURIComponent(destinoDe(form, "/app/tarefas"))}`;
+  await tentar(destino, () => fn(id, eu.nome));
+}
+
+export async function acaoEnviarAgentes(form: FormData) {
+  await naTarefa(form, (id, autor) => enviarParaAgentes(id, autor, form.get("texto")));
+}
+
+export async function acaoAprovarSpec(form: FormData) {
+  await naTarefa(form, (id, autor) => aprovarSpec(id, autor, form.get("texto")));
+}
+
+export async function acaoPedirAjuste(form: FormData) {
+  await naTarefa(form, (id, autor) => pedirAjuste(id, autor, form.get("texto")));
+}
+
+export async function acaoTirarAgentes(form: FormData) {
+  await naTarefa(form, (id, autor) => tirarDosAgentes(id, autor));
+}
+
+export async function acaoComentarTarefa(form: FormData) {
+  await naTarefa(form, (id, autor) => registrarEvento(id, autor, "comentario", form.get("texto")));
+}
+
+export async function acaoPausarAgentes(form: FormData) {
+  await tentar("/app/time", () => pausarAgentes(form.get("pausado") === "1"));
 }
 
 export async function acaoSalvarObjetivo(form: FormData) {
