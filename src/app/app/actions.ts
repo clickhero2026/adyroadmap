@@ -74,21 +74,21 @@ export async function acaoMoverTarefa(id: number, status: string, prazo?: string
   return {};
 }
 
-export async function acaoSalvarTarefa(form: FormData) {
+/** Tela da tarefa: salva sozinho a cada alteração, sem sair da tela. */
+export async function acaoAutoSalvarTarefa(form: FormData): Promise<{ erro?: string }> {
+  await exigirAdmin();
   const id = Number(form.get("id"));
   const { id: _id, _voltar, ...d } = campos(form);
-  await exigirAdmin();
+  // Trocando a área, o objetivo fica vazio até ser escolhido: não salva o objetivo ainda.
+  if (d.objetivo_id === "") delete d.objetivo_id;
   try {
     await atualizarTarefa(id, d);
   } catch (e) {
-    // Erro: fica na tela da tarefa para corrigir.
-    if (e instanceof ErroValidacao) {
-      voltar(`/app/tarefas/${id}?voltar=${encodeURIComponent(destinoDe(form, "/app/tarefas"))}`, e.message);
-    }
+    if (e instanceof ErroValidacao) return { erro: e.message };
     throw e;
   }
-  // Salvou: volta para o quadro (ou para onde a pessoa estava).
-  voltar(destinoDe(form, "/app/tarefas"));
+  revalidatePath("/", "layout");
+  return {};
 }
 
 export async function acaoExcluirTarefa(form: FormData) {

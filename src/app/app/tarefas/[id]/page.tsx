@@ -5,7 +5,8 @@ import { buscarTarefa, listarAreas, listarEventos, listarObjetivos } from "@/lib
 import { PESOS, SITUACAO_TAREFA, STATUS_TAREFA, dataBR } from "@/lib/rotulos";
 import { EscolhaObjetivo } from "@/components/EscolhaObjetivo";
 import { AgentesTarefa } from "@/components/AgentesTarefa";
-import { acaoExcluirTarefa, acaoSalvarTarefa } from "../../actions";
+import { acaoAutoSalvarTarefa, acaoExcluirTarefa } from "../../actions";
+import { FormAutoSalvar } from "@/components/FormAutoSalvar";
 
 export default async function EditarTarefa({
   params,
@@ -36,7 +37,7 @@ export default async function EditarTarefa({
         </div>
       </header>
       {erro && <div className="erro">{erro}</div>}
-      <form action={acaoSalvarTarefa} className="form">
+      <FormAutoSalvar acao={acaoAutoSalvarTarefa} className="form">
         <input type="hidden" name="id" value={t.id} />
         <input type="hidden" name="_voltar" value={voltar} />
         <label>
@@ -90,17 +91,14 @@ export default async function EditarTarefa({
           Link (PR, commit ou documento)
           <input name="link" type="url" defaultValue={t.link ?? ""} placeholder="https://" />
         </label>
-        <div className="acoes">
-          <button className="primario" type="submit">
-            Salvar
-          </button>
-          {t.link && /^https?:\/\//i.test(t.link) && (
+        {t.link && /^https?:\/\//i.test(t.link) && (
+          <div className="acoes">
             <a className="btn" href={t.link} target="_blank" rel="noreferrer">
               Abrir link ↗
             </a>
-          )}
-        </div>
-      </form>
+          </div>
+        )}
+      </FormAutoSalvar>
       <AgentesTarefa t={t} eventos={eventos} voltar={voltar} />
       <form action={acaoExcluirTarefa}>
         <input type="hidden" name="id" value={t.id} />

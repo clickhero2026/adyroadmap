@@ -434,7 +434,8 @@ export type Resumo = Awaited<ReturnType<typeof resumoRoadmap>>;
 
 export type Evento = { id: number; tarefa_id: number; autor: string; tipo: string; texto: string; criado_em: string };
 
-const TIPOS_EVENTO = new Set(["comentario", "registro", "envio", "aprovacao", "ajuste", "retirada"]);
+// "tecnico": detalhes para os agentes; a tela mostra fechado, para o Rafael ler só o resumo simples.
+const TIPOS_EVENTO = new Set(["comentario", "registro", "tecnico", "envio", "aprovacao", "ajuste", "retirada"]);
 
 export async function listarEventos(tarefaId: number) {
   return db()<Evento[]>`

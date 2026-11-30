@@ -46,7 +46,7 @@ export default async function Time({ searchParams }: { searchParams: Promise<{ e
 
   return (
     <div className="wrap" style={{ maxWidth: 1000 }}>
-      <AtualizarSozinho segundos={60} />
+      <AtualizarSozinho segundos={10} />
       <header className="cabecalho">
         <div>
           <h1>Time de agentes</h1>
