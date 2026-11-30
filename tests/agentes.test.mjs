@@ -165,3 +165,10 @@ test("comentário entra no histórico; texto vazio não", async () => {
   assert.equal(ev.length, 1);
   assert.equal(ev[0].texto, "Olhar o mobile também");
 });
+
+test("detalhes técnicos entram no histórico com tipo próprio", async () => {
+  const id = await novaTarefa();
+  await d.registrarEvento(id, "orquestrador", "tecnico", "## Arquivos\n- apps/api/x.ts");
+  const [ev] = await d.listarEventos(id);
+  assert.equal(ev.tipo, "tecnico");
+});

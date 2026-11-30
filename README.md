@@ -101,5 +101,5 @@ Rotas do orquestrador, com `Authorization: Bearer $AGENTES_API_TOKEN` (o `API_TO
 | GET | `/api/agentes/fila` | `{pausado, tarefas}`: tarefas na vez dos agentes, cada uma com `eventos` (histórico). Pausado: lista vazia |
 | GET | `/api/agentes/tarefas/:id` | Tarefa com histórico |
 | PATCH | `/api/agentes/tarefas/:id` | `{etapa, agente?, link?, texto?, autor?}`. Etapas: `spec`, `aguardando_ok`, `codando`, `em_revisao`, `pronto_validar` (exige link do PR), `bloqueado` |
-| POST | `/api/agentes/tarefas/:id/eventos` | `{autor, texto}`: registra no histórico (spec, resumo do PR, dúvida) |
+| POST | `/api/agentes/tarefas/:id/eventos` | `{autor, texto, tecnico?}`: registra no histórico. `tecnico: true` guarda detalhes para os agentes, que a tela mostra fechados (o Rafael lê só o resumo simples) |
 | POST | `/api/agentes/batida` | `{agentes: [{nome, tarefa_id, acao}], erro}`: sinal de vida a cada volta. Responde `{pausado}`. `erro: null` limpa o alerta |
