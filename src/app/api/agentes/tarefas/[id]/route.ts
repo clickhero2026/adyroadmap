@@ -1,7 +1,7 @@
-// GET /api/agentes/tarefas/:id: tarefa com histórico.
+// GET /api/agentes/tarefas/:id: tarefa com histórico e anexos (cada anexo tem url para baixar com o mesmo token).
 // PATCH /api/agentes/tarefas/:id: { etapa, agente?, link?, texto?, autor? } muda a etapa no time.
 import { NextResponse } from "next/server";
-import { buscarTarefa, etapaPeloAgente, listarEventos } from "@/lib/dados";
+import { buscarTarefa, etapaPeloAgente, listarAnexos, listarEventos } from "@/lib/dados";
 import { rotaAgentes } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +10,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 async function comHistorico(id: number) {
   const t = await buscarTarefa(id);
-  return t ? { tarefa: { ...t, eventos: await listarEventos(id) } } : null;
+  return t ? { tarefa: { ...t, eventos: await listarEventos(id), anexos: await listarAnexos(id) } } : null;
 }
 
 export const GET = rotaAgentes(async (_req, ctx: Ctx) => {

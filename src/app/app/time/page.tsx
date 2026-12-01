@@ -1,37 +1,48 @@
-// Tela do time de agentes: quem está fazendo o quê, o que espera o Rafael e o botão de pausa.
+// Tela do time de agentes em quadro (kanban): uma coluna por etapa, da tarefa enviada até produção.
+// As colunas que dependem do Rafael ficam em destaque; tarefas travadas aparecem numa faixa acima do quadro.
 import Link from "next/link";
 import { exigirAdmin } from "@/lib/auth";
-import { painelDoTime, type Tarefa } from "@/lib/dados";
-import { ETAPAS_AGENTE, NOMES_AGENTES, dataBR, dataHoraBR } from "@/lib/rotulos";
+import { painelDoTime, type TarefaDoTime } from "@/lib/dados";
+import { ETAPAS_AGENTE, FLUXO_AGENTES, NOMES_AGENTES, colunaDoFluxo, dataBR, dataHoraBR, haQuantoTempo, hojeSP } from "@/lib/rotulos";
 import { AtualizarSozinho } from "@/components/AtualizarSozinho";
 import { acaoPausarAgentes } from "../actions";
 
 // O orquestrador dá sinal de vida a cada volta (10 min). Sem sinal por 25 min, avisa.
 const LIMITE_MIN = 25;
 
-function ListaTarefas({ tarefas, vazio }: { tarefas: Tarefa[]; vazio: string }) {
-  if (!tarefas.length) return <p className="small muted">{vazio}</p>;
+const ICONE_AGENTE: Record<string, string> = { orquestrador: "🧭", backend: "🛠️", frontend: "🎨", revisor: "🔍" };
+
+function Cartao({ t, humano }: { t: TarefaDoTime; humano: boolean }) {
+  const e = t.etapa_agente ? ETAPAS_AGENTE[t.etapa_agente] : null;
+  const hoje = hojeSP();
+  const atrasada = t.prazo && t.prazo < hoje && t.status !== "concluida";
   return (
-    <ul className="lista-time">
-      {tarefas.map((t) => {
-        const e = ETAPAS_AGENTE[t.etapa_agente!];
-        return (
-          <li key={t.id} className="card">
-            <h4>
-              <Link href={`/app/tarefas/${t.id}?voltar=/app/time`}>{t.titulo}</Link>
-            </h4>
-            <div className="badges">
-              <span className={`badge ${e.cor}`}>{e.nome}</span>
-              {t.agente && <span className="small muted">com {NOMES_AGENTES[t.agente] ?? t.agente}</span>}
-              <span className="small muted">
-                {t.objetivo_nome}
-                {t.prazo && ` · prazo ${dataBR(t.prazo)}`}
-              </span>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+    <li className={`kcard${humano ? " humano" : ""}${t.etapa_agente === "bloqueado" ? " travada" : ""}`}>
+      <Link href={`/app/tarefas/${t.id}?voltar=/app/time`} className="kcard-link">
+        <span className="kcard-objetivo">{t.objetivo_nome}</span>
+        <span className="kcard-titulo">{t.titulo}</span>
+        <span className="kcard-meta">
+          {t.etapa_agente === "ajuste" && <span className="badge warn">Ajuste pedido</span>}
+          {t.etapa_agente === "aprovada" && <span className="badge ok">Spec aprovada</span>}
+          {t.agente && (
+            <span className="kcard-agente">
+              {ICONE_AGENTE[t.agente] ?? "🤖"} {NOMES_AGENTES[t.agente] ?? t.agente}
+            </span>
+          )}
+          {t.status === "concluida" ? (
+            t.concluida_em && <span className="kcard-data ok">✓ {dataBR(t.concluida_em).slice(0, 5)}</span>
+          ) : (
+            t.prazo && <span className={`kcard-data${atrasada ? " late" : ""}`}>prazo {dataBR(t.prazo).slice(0, 5)}</span>
+          )}
+        </span>
+        {e?.vez === "rafael" && (
+          <span className="kcard-acao">
+            {t.etapa_agente === "bloqueado" ? "Responder" : t.etapa_agente === "aguardando_ok" ? "Ler e aprovar" : "Testar e publicar"} →
+          </span>
+        )}
+        {t.ultima_atividade && <span className="kcard-tempo">atualizada {haQuantoTempo(t.ultima_atividade)}</span>}
+      </Link>
+    </li>
   );
 }
 
@@ -41,34 +52,48 @@ export default async function Time({ searchParams }: { searchParams: Promise<{ e
   const { estado, cartoes, tarefas } = await painelDoTime();
   const minutos = estado.ultimo_contato ? (Date.now() - new Date(estado.ultimo_contato).getTime()) / 60000 : null;
   const online = minutos !== null && minutos <= LIMITE_MIN;
-  const suaVez = tarefas.filter((t) => ETAPAS_AGENTE[t.etapa_agente!].vez === "rafael");
-  const comAgentes = tarefas.filter((t) => ETAPAS_AGENTE[t.etapa_agente!].vez === "agentes");
+
+  const travadas = tarefas.filter((t) => t.etapa_agente === "bloqueado");
+  const porColuna = new Map<string, TarefaDoTime[]>(FLUXO_AGENTES.map((c) => [c.chave, []]));
+  for (const t of tarefas) {
+    const c = colunaDoFluxo(t, t.spec_aprovada);
+    if (c) porColuna.get(c)!.push(t);
+  }
+  // Em produção: as mais recentes primeiro.
+  porColuna.get("producao")!.sort((a, b) => (b.concluida_em ?? "").localeCompare(a.concluida_em ?? ""));
+  const esperando = travadas.length + porColuna.get("aprovar")!.length + porColuna.get("validar")!.length;
 
   return (
-    <div className="wrap" style={{ maxWidth: 1000 }}>
+    <div className="wrap time" style={{ maxWidth: 1480 }}>
       <AtualizarSozinho segundos={10} />
       <header className="cabecalho">
         <div>
           <h1>Time de agentes</h1>
           <p>
             {estado.pausado ? (
-              <span className="badge warn">Pausado</span>
+              <span className="badge forte warn">⏸ Pausado</span>
             ) : online ? (
-              <span className="badge ok">Funcionando</span>
+              <span className="badge forte done">● Funcionando</span>
             ) : (
-              <span className="badge late">Sem sinal</span>
+              <span className="badge forte late">● Sem sinal</span>
             )}{" "}
             <span className="small muted">
               {estado.ultimo_contato ? `Último contato ${dataHoraBR(estado.ultimo_contato)}` : "O orquestrador ainda não se conectou."}
             </span>
           </p>
         </div>
-        <form action={acaoPausarAgentes}>
-          <input type="hidden" name="pausado" value={estado.pausado ? "0" : "1"} />
-          <button type="submit" className={estado.pausado ? "primario" : ""}>
-            {estado.pausado ? "Retomar o time" : "Pausar o time"}
-          </button>
-        </form>
+        <div className="time-topo-dir">
+          <div className={`placar${esperando ? " ativo" : ""}`}>
+            <span className="placar-n">{esperando}</span>
+            <span className="placar-l">{esperando === 1 ? "tarefa espera você" : "tarefas esperam você"}</span>
+          </div>
+          <form action={acaoPausarAgentes}>
+            <input type="hidden" name="pausado" value={estado.pausado ? "0" : "1"} />
+            <button type="submit" className={estado.pausado ? "primario" : ""}>
+              {estado.pausado ? "▶ Retomar o time" : "⏸ Pausar o time"}
+            </button>
+          </form>
+        </div>
       </header>
 
       {erro && <div className="erro">{erro}</div>}
@@ -82,38 +107,74 @@ export default async function Time({ searchParams }: { searchParams: Promise<{ e
         <div className="aviso">Com o time pausado, os agentes terminam o passo atual e não pegam nada novo até você retomar.</div>
       )}
 
-      <section>
-        <h2 className="secao">Agentes</h2>
-        <div className="cartoes-agentes">
-          {cartoes.map((a) => (
-            <div key={a.nome} className="card">
-              <h4>{NOMES_AGENTES[a.nome] ?? a.nome}</h4>
+      <section className="agentes-faixa" aria-label="Agentes">
+        {cartoes.map((a) => (
+          <div key={a.nome} className={`agente-chip${a.tarefa_id ? " ocupado" : ""}`}>
+            <span className="agente-ico" aria-hidden>
+              {ICONE_AGENTE[a.nome] ?? "🤖"}
+            </span>
+            <span className="agente-txt">
+              <b>
+                {NOMES_AGENTES[a.nome] ?? a.nome} <span className={`luz${a.tarefa_id ? " on" : ""}`} aria-hidden />
+                <span className="small muted">{a.tarefa_id ? "trabalhando" : "livre"}</span>
+              </b>
               {a.tarefa_id ? (
-                <p>
-                  <Link href={`/app/tarefas/${a.tarefa_id}?voltar=/app/time`}>{a.tarefa_titulo}</Link>
-                </p>
+                <Link href={`/app/tarefas/${a.tarefa_id}?voltar=/app/time`} className="small" title={a.acao ?? undefined}>
+                  {a.acao ?? a.tarefa_titulo}
+                </Link>
               ) : (
-                <p>Livre</p>
+                <span className="small muted">{a.atualizado_em ? `visto ${haQuantoTempo(a.atualizado_em)}` : "ainda sem atividade"}</span>
               )}
-              {a.acao && <p className="small">{a.acao}</p>}
-              <p className="small muted">{a.atualizado_em ? `Atualizado ${dataHoraBR(a.atualizado_em)}` : "Ainda sem atividade"}</p>
-            </div>
-          ))}
-        </div>
+            </span>
+          </div>
+        ))}
       </section>
 
-      <section>
-        <h2 className="secao">Esperando você ({suaVez.length})</h2>
-        <ListaTarefas tarefas={suaVez} vazio="Nada esperando você." />
-      </section>
+      {travadas.length > 0 && (
+        <section className="faixa-travadas">
+          <h2>
+            ✋ Travadas: precisam da sua resposta <span className="kcount">{travadas.length}</span>
+          </h2>
+          <ul className="kcards linha">
+            {travadas.map((t) => (
+              <Cartao key={t.id} t={t} humano />
+            ))}
+          </ul>
+        </section>
+      )}
 
-      <section>
-        <h2 className="secao">Com os agentes ({comAgentes.length})</h2>
-        <ListaTarefas
-          tarefas={comAgentes}
-          vazio="Nenhuma tarefa com os agentes. Para enviar uma, abra a tarefa, escreva a descrição e use Enviar para os agentes."
-        />
-      </section>
+      <div className="kanban-rolagem">
+        <ol className="kanban" style={{ ["--cols" as string]: FLUXO_AGENTES.length }}>
+          {FLUXO_AGENTES.map((c, i) => {
+            const lista = porColuna.get(c.chave)!;
+            return (
+              <li key={c.chave} className={`kcol k-${c.chave}${c.humano ? " humano" : ""}${c.humano && lista.length ? " com-itens" : ""}`}>
+                <header className="kcol-topo">
+                  <span className="kcol-passo">{c.humano ? "✋" : c.chave === "producao" ? "🚀" : i + 1}</span>
+                  <span className="kcol-nome">
+                    {c.nome}
+                    <span className="kcol-dica">{c.dica}</span>
+                  </span>
+                  <span className="kcount">{lista.length}</span>
+                </header>
+                {c.humano && <div className="kcol-selo">Sua vez</div>}
+                {lista.length ? (
+                  <ul className="kcards">
+                    {lista.map((t) => (
+                      <Cartao key={t.id} t={t} humano={c.humano} />
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="kvazio">{c.humano ? "Nada esperando você" : "—"}</p>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+      <p className="small muted">
+        Para enviar uma tarefa ao time, abra a tarefa, escreva a descrição e use <b>Enviar para os agentes</b>. A tela atualiza sozinha a cada 10 segundos.
+      </p>
     </div>
   );
 }

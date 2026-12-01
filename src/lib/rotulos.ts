@@ -128,3 +128,73 @@ export function dataHoraBR(d: string | Date | null | undefined) {
   if (!d) return "";
   return new Date(d).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
+
+/** Tamanho de arquivo para as telas: "850 KB", "2,4 MB". */
+export function tamanhoLegivel(b: number) {
+  return b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+}
+
+/** Separador de dia no histórico: "Hoje", "Ontem" ou "domingo, 30 de novembro". */
+export function diaBR(d: string | Date, hoje = hojeSP()) {
+  const dia = hojeSP(new Date(d));
+  if (dia === hoje) return "Hoje";
+  if (dia === somarDias(hoje, -1)) return "Ontem";
+  const s = new Date(d).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", weekday: "long", day: "numeric", month: "long" });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+export function horaBR(d: string | Date) {
+  return new Date(d).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
+}
+
+/** "agora", "há 5 min", "há 3 h", "há 2 dias". */
+export function haQuantoTempo(d: string | Date | null | undefined, agora = Date.now()) {
+  if (!d) return "";
+  const min = Math.max(0, Math.round((agora - new Date(d).getTime()) / 60000));
+  if (min < 1) return "agora";
+  if (min < 60) return `há ${min} min`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `há ${h} h`;
+  const dias = Math.round(h / 24);
+  return `há ${dias} ${dias === 1 ? "dia" : "dias"}`;
+}
+
+/**
+ * Colunas do quadro do time de agentes, na ordem do fluxo combinado (da tarefa enviada até produção).
+ * "humano": a coluna depende do Rafael para andar. Ajuste pedido antes da spec aprovada volta para a spec.
+ * "Precisa de você" (bloqueado) fica numa faixa própria, acima do quadro.
+ */
+export const FLUXO_AGENTES = [
+  { chave: "fila", nome: "Na fila", dica: "Esperando um agente pegar", humano: false },
+  { chave: "spec", nome: "Escrevendo a spec", dica: "O plano do que vai ser feito", humano: false },
+  { chave: "aprovar", nome: "Aprovar a spec", dica: "Sua vez: leia e aprove ou peça ajuste", humano: true },
+  { chave: "codigo", nome: "Programando", dica: "Os agentes estão fazendo", humano: false },
+  { chave: "revisao", nome: "Em revisão", dica: "O revisor confere e testa", humano: false },
+  { chave: "validar", nome: "Testar e publicar", dica: "Sua vez: teste na homologação e faça o merge", humano: true },
+  { chave: "producao", nome: "Em produção", dica: "Concluídas nos últimos 14 dias", humano: false },
+] as const;
+export type ColunaFluxo = (typeof FLUXO_AGENTES)[number]["chave"];
+
+/** Em qual coluna do fluxo a tarefa está. null = travada (bloqueado) ou fora do time. */
+export function colunaDoFluxo(t: { etapa_agente: EtapaAgente | null; status: string }, specAprovada: boolean): ColunaFluxo | null {
+  if (!t.etapa_agente) return t.status === "concluida" ? "producao" : null;
+  switch (t.etapa_agente) {
+    case "na_fila":
+      return "fila";
+    case "spec":
+      return "spec";
+    case "aguardando_ok":
+      return "aprovar";
+    case "ajuste":
+      return specAprovada ? "codigo" : "spec";
+    case "aprovada":
+    case "codando":
+      return "codigo";
+    case "em_revisao":
+      return "revisao";
+    case "pronto_validar":
+      return "validar";
+    default:
+      return null;
+  }
+}

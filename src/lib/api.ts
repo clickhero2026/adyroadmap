@@ -21,3 +21,18 @@ export function rotaApi<A extends unknown[]>(fn: (req: Request, ...args: A) => P
 export function rotaAgentes<A extends unknown[]>(fn: (req: Request, ...args: A) => Promise<unknown>) {
   return rotaApi(fn, tokenAgentesValido);
 }
+
+/** Devolve o arquivo de um anexo. ?baixar=1 força o download; sem ele, abre no navegador. */
+export function respostaAnexo(a: { nome: string; tipo: string; dados: Buffer }, req: Request) {
+  const baixar = new URL(req.url).searchParams.has("baixar");
+  const nome = encodeURIComponent(a.nome);
+  return new Response(new Uint8Array(a.dados), {
+    headers: {
+      "Content-Type": a.tipo,
+      "Content-Length": String(a.dados.length),
+      "Content-Disposition": `${baixar ? "attachment" : "inline"}; filename*=UTF-8''${nome}`,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, max-age=86400",
+    },
+  });
+}

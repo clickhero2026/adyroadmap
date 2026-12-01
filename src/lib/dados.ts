@@ -432,26 +432,55 @@ export type Resumo = Awaited<ReturnType<typeof resumoRoadmap>>;
 // O painel é a tela do time: o Rafael envia, aprova e pede ajuste; o orquestrador (na VPS) lê a fila e
 // registra o andamento pela API /api/agentes. Toda mudança de etapa vira um evento no histórico.
 
-export type Evento = { id: number; tarefa_id: number; autor: string; tipo: string; texto: string; criado_em: string };
+export type Evento = {
+  id: number;
+  tarefa_id: number;
+  autor: string;
+  tipo: string;
+  texto: string;
+  criado_em: string;
+  anexos: AnexoInfo[];
+};
 
 // "tecnico": detalhes para os agentes; a tela mostra fechado, para o Rafael ler só o resumo simples.
 const TIPOS_EVENTO = new Set(["comentario", "registro", "tecnico", "envio", "aprovacao", "ajuste", "retirada"]);
 
 export async function listarEventos(tarefaId: number) {
   return db()<Evento[]>`
-    SELECT id, tarefa_id, autor, tipo, texto, criado_em::text FROM tarefa_eventos
-    WHERE tarefa_id = ${tarefaId} ORDER BY criado_em, id`;
+    SELECT e.id, e.tarefa_id, e.autor, e.tipo, e.texto, e.criado_em::text,
+      COALESCE((
+        SELECT json_agg(json_build_object('id', a.id, 'evento_id', a.evento_id, 'nome', a.nome, 'tipo', a.tipo,
+                                          'tamanho', a.tamanho, 'autor', a.autor, 'criado_em', a.criado_em::text,
+                                          'url', '/api/agentes/anexos/' || a.id) ORDER BY a.id)
+        FROM anexos a WHERE a.evento_id = e.id
+      ), '[]'::json) AS anexos
+    FROM tarefa_eventos e
+    WHERE e.tarefa_id = ${tarefaId} ORDER BY e.criado_em, e.id`;
 }
 
-export async function registrarEvento(tarefaId: number, autor: unknown, tipo: string, textoBruto: unknown) {
+/**
+ * Grava uma mensagem no histórico. Com anexos, o texto pode ficar vazio (só a imagem ou o PDF).
+ * Os arquivos são conferidos antes de gravar qualquer coisa. Devolve o id do registro.
+ */
+export async function registrarEvento(
+  tarefaId: number,
+  autor: unknown,
+  tipo: string,
+  textoBruto: unknown,
+  arquivos: ArquivoEnviado[] = [],
+) {
   const a = texto(autor, 60);
   if (!a) throw new ErroValidacao("Informe o autor do registro");
   if (!TIPOS_EVENTO.has(tipo)) throw new ErroValidacao("Tipo de registro inválido");
-  const t = texto(textoBruto, 20000);
-  if (!t) throw new ErroValidacao("Escreva o texto do registro");
+  const prontos = await prepararAnexos(arquivos);
+  const t = texto(textoBruto, 20000) ?? (prontos.length ? "" : null);
+  if (t === null) throw new ErroValidacao("Escreva o texto ou anexe um arquivo");
   const [existe] = await db()`SELECT 1 FROM tarefas WHERE id = ${tarefaId}`;
   if (!existe) throw new ErroValidacao("Tarefa não encontrada");
-  await db()`INSERT INTO tarefa_eventos (tarefa_id, autor, tipo, texto) VALUES (${tarefaId}, ${a}, ${tipo}, ${t})`;
+  const [ev] = await db()<{ id: number }[]>`
+    INSERT INTO tarefa_eventos (tarefa_id, autor, tipo, texto) VALUES (${tarefaId}, ${a}, ${tipo}, ${t}) RETURNING id`;
+  await gravarAnexos(tarefaId, ev.id, a, prontos);
+  return ev.id;
 }
 
 // Status do roadmap que acompanha cada etapa. Etapas sem entrada não mexem no status.
@@ -482,7 +511,7 @@ async function mudarEtapa(t: Tarefa, etapa: EtapaAgente | null, extra: { agente?
 }
 
 /** A spec desta rodada foi aprovada? (aprovação depois do último envio) */
-async function specAprovada(id: number) {
+export async function specAprovada(id: number) {
   const [r] = await db()<{ ok: boolean }[]>`
     SELECT EXISTS (
       SELECT 1 FROM tarefa_eventos a
@@ -493,34 +522,40 @@ async function specAprovada(id: number) {
 }
 
 /** Rafael manda a tarefa para o time. Precisa de descrição (com critérios de aceite) e prazo. */
-export async function enviarParaAgentes(id: number, autor: string, obs?: unknown) {
+export async function enviarParaAgentes(id: number, autor: string, obs?: unknown, arquivos: ArquivoEnviado[] = []) {
   const t = await tarefaComAgentes(id);
   if (t.etapa_agente) throw new ErroValidacao("A tarefa já está com os agentes");
   if (["concluida", "cancelada"].includes(t.status)) throw new ErroValidacao("Tarefa concluída ou cancelada não vai para os agentes");
   if (!t.descricao) throw new ErroValidacao("Escreva a descrição e os critérios de aceite antes de enviar para os agentes");
   if (!t.prazo) throw new ErroValidacao("Defina o prazo antes de enviar para os agentes");
+  const prontos = await prepararAnexos(arquivos);
   await mudarEtapa(t, "na_fila", { agente: null });
-  await registrarEvento(id, autor, "envio", texto(obs, 5000) ?? "Enviada para os agentes");
+  const ev = await registrarEvento(id, autor, "envio", texto(obs, 5000) ?? "Enviada para os agentes");
+  await gravarAnexos(id, ev, autor, prontos);
 }
 
 /** Rafael aprova a spec; o orquestrador começa a programar na próxima volta. */
-export async function aprovarSpec(id: number, autor: string, obs?: unknown) {
+export async function aprovarSpec(id: number, autor: string, obs?: unknown, arquivos: ArquivoEnviado[] = []) {
   const t = await tarefaComAgentes(id);
   if (t.etapa_agente !== "aguardando_ok") throw new ErroValidacao("Não há spec esperando aprovação nesta tarefa");
+  const prontos = await prepararAnexos(arquivos);
   await mudarEtapa(t, "aprovada");
-  await registrarEvento(id, autor, "aprovacao", texto(obs, 5000) ?? "Spec aprovada");
+  const ev = await registrarEvento(id, autor, "aprovacao", texto(obs, 5000) ?? "Spec aprovada");
+  await gravarAnexos(id, ev, autor, prontos);
 }
 
 /** Rafael pede ajuste (na spec, no PR ou respondendo a uma dúvida). O texto é obrigatório. */
-export async function pedirAjuste(id: number, autor: string, pedido: unknown) {
+export async function pedirAjuste(id: number, autor: string, pedido: unknown, arquivos: ArquivoEnviado[] = []) {
   const t = await tarefaComAgentes(id);
   if (!t.etapa_agente || ETAPAS_AGENTE[t.etapa_agente].vez !== "rafael") {
     throw new ErroValidacao("A tarefa não está esperando você");
   }
   const txt = texto(pedido, 20000);
   if (!txt) throw new ErroValidacao("Escreva o que precisa ser ajustado");
+  const prontos = await prepararAnexos(arquivos);
   await mudarEtapa(t, "ajuste");
-  await registrarEvento(id, autor, "ajuste", txt);
+  const ev = await registrarEvento(id, autor, "ajuste", txt);
+  await gravarAnexos(id, ev, autor, prontos);
 }
 
 /** Tira a tarefa do time. O status do roadmap fica como está. */
@@ -556,7 +591,7 @@ export async function etapaPeloAgente(id: number, d: DadosEtapaAgente) {
   if (txt) await registrarEvento(id, d.autor ?? agente ?? "orquestrador", "registro", txt);
 }
 
-export type TarefaFila = Tarefa & { eventos: Evento[] };
+export type TarefaFila = Tarefa & { eventos: Evento[]; anexos: AnexoInfo[] };
 
 /** O que o orquestrador deve pegar agora. Com o time pausado, a fila vem vazia. */
 export async function filaDosAgentes() {
@@ -569,7 +604,9 @@ export async function filaDosAgentes() {
     FROM v_tarefas t JOIN objetivos o ON o.id = t.objetivo_id JOIN tarefas tt ON tt.id = t.id
     WHERE tt.etapa_agente IN ${sql(vezAgentes)}
     ORDER BY t.prazo NULLS LAST, t.id`;
-  const comEventos = await Promise.all(tarefas.map(async (t) => ({ ...t, eventos: await listarEventos(t.id) })));
+  const comEventos = await Promise.all(
+    tarefas.map(async (t) => ({ ...t, eventos: await listarEventos(t.id), anexos: await listarAnexos(t.id) })),
+  );
   return { pausado: false, tarefas: comEventos };
 }
 
@@ -616,6 +653,8 @@ export async function registrarBatida(d: DadosBatida) {
   return { pausado: (await estadoAgentes()).pausado };
 }
 
+export type TarefaDoTime = Tarefa & { ultima_atividade: string | null; spec_aprovada: boolean };
+
 /** Tudo o que a tela Time mostra. */
 export async function painelDoTime() {
   const sql = db();
@@ -625,10 +664,19 @@ export async function painelDoTime() {
       SELECT a.nome, a.tarefa_id, t.titulo AS tarefa_titulo, a.acao, a.atualizado_em::text
       FROM agentes a LEFT JOIN tarefas t ON t.id = a.tarefa_id
       ORDER BY array_position(ARRAY['orquestrador', 'backend', 'frontend', 'revisor'], a.nome), a.nome`,
-    sql<Tarefa[]>`
-      SELECT ${camposTarefa()}
+    sql<TarefaDoTime[]>`
+      SELECT ${camposTarefa()},
+        (SELECT max(e.criado_em)::text FROM tarefa_eventos e WHERE e.tarefa_id = t.id) AS ultima_atividade,
+        EXISTS (
+          SELECT 1 FROM tarefa_eventos a
+          WHERE a.tarefa_id = t.id AND a.tipo = 'aprovacao'
+            AND a.id > COALESCE((SELECT max(e.id) FROM tarefa_eventos e WHERE e.tarefa_id = t.id AND e.tipo = 'envio'), 0)
+        ) AS spec_aprovada
       FROM v_tarefas t JOIN objetivos o ON o.id = t.objetivo_id JOIN tarefas tt ON tt.id = t.id
       WHERE tt.etapa_agente IS NOT NULL
+         -- Última coluna do quadro: concluídas nos últimos 14 dias que passaram pelo time.
+         OR (t.status = 'concluida' AND t.concluida_em >= hoje() - 14
+             AND EXISTS (SELECT 1 FROM tarefa_eventos e WHERE e.tarefa_id = t.id AND e.tipo = 'envio'))
       ORDER BY t.prazo NULLS LAST, t.id`,
   ]);
   return { estado, cartoes, tarefas };
@@ -642,4 +690,150 @@ export async function alertaDosAgentes() {
     SELECT (SELECT erro FROM agentes_estado WHERE id = 1) AS erro,
            (SELECT count(*)::int FROM tarefas WHERE etapa_agente IN ${sql(vezRafael)}) AS esperando`;
   return r;
+}
+
+// ---------- anexos (PDF e imagens) ----------
+// Ficam no banco (bytea), como a sessão do WhatsApp, para não depender de volume no Easypanel.
+// Foto HEIC do iPhone vira JPG ao chegar: abre em qualquer navegador e os agentes conseguem ler.
+
+export const LIMITE_ANEXO_MB = 15;
+export const LIMITE_ENVIO_MB = 40;
+export const MAX_ANEXOS = 10;
+
+const TIPOS_ANEXO: Record<string, string> = {
+  pdf: "application/pdf",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  heic: "image/heic",
+  heif: "image/heif",
+};
+
+/** O que chega do formulário (File do navegador) ou dos testes. */
+export type ArquivoEnviado = { name: string; size: number; arrayBuffer(): Promise<ArrayBuffer> };
+export type AnexoInfo = {
+  id: number;
+  evento_id: number | null;
+  nome: string;
+  tipo: string;
+  tamanho: number;
+  autor: string;
+  criado_em: string;
+  /** Endereço na API dos agentes (com AGENTES_API_TOKEN). A tela usa /app/anexos/:id. */
+  url: string;
+};
+type AnexoPronto = { nome: string; tipo: string; dados: Buffer };
+
+/** Confere o começo do arquivo: a extensão sozinha não garante que é PDF ou imagem. */
+function conteudoConfere(tipo: string, b: Buffer) {
+  const ascii = (ini: number, fim: number) => b.subarray(ini, fim).toString("latin1");
+  switch (tipo) {
+    case "application/pdf":
+      return ascii(0, 1024).includes("%PDF-");
+    case "image/jpeg":
+      return b[0] === 0xff && b[1] === 0xd8;
+    case "image/png":
+      return b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    case "image/gif":
+      return ascii(0, 4) === "GIF8";
+    case "image/webp":
+      return ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP";
+    case "image/heic":
+    case "image/heif":
+      return ascii(4, 8) === "ftyp";
+    default:
+      return false;
+  }
+}
+
+async function heicParaJpg(dados: Buffer): Promise<Buffer | null> {
+  try {
+    const { default: converter } = await import("heic-convert");
+    const out = await converter({ buffer: dados as unknown as ArrayBufferLike, format: "JPEG", quality: 0.85 });
+    return Buffer.from(out as ArrayBuffer);
+  } catch {
+    return null; // guarda o original; o Safari abre HEIC
+  }
+}
+
+function nomeLimpo(nome: string) {
+  const s = nome.replace(/[\\/\u0000-\u001f"]/g, "_").trim();
+  return (s || "arquivo").slice(-120);
+}
+
+/** Valida tipo, tamanho e conteúdo de todos os arquivos antes de gravar qualquer coisa. */
+async function prepararAnexos(arquivos: ArquivoEnviado[]): Promise<AnexoPronto[]> {
+  const lista = arquivos.filter((f) => f && f.size > 0);
+  if (lista.length > MAX_ANEXOS) throw new ErroValidacao(`Envie no máximo ${MAX_ANEXOS} arquivos de uma vez`);
+  const total = lista.reduce((n, f) => n + f.size, 0);
+  if (total > LIMITE_ENVIO_MB * 1024 * 1024) throw new ErroValidacao(`Os arquivos juntos passam de ${LIMITE_ENVIO_MB} MB`);
+  const out: AnexoPronto[] = [];
+  for (const f of lista) {
+    const nome = nomeLimpo(f.name);
+    const ext = nome.includes(".") ? nome.split(".").pop()!.toLowerCase() : "";
+    const tipo = TIPOS_ANEXO[ext];
+    if (!tipo) throw new ErroValidacao(`"${nome}": envie PDF ou imagem (JPG, PNG, HEIC, WEBP)`);
+    if (f.size > LIMITE_ANEXO_MB * 1024 * 1024) throw new ErroValidacao(`"${nome}" passa de ${LIMITE_ANEXO_MB} MB`);
+    const dados = Buffer.from(await f.arrayBuffer());
+    if (!conteudoConfere(tipo, dados)) throw new ErroValidacao(`"${nome}" não parece ser um ${ext.toUpperCase()} de verdade`);
+    if (tipo === "image/heic" || tipo === "image/heif") {
+      const jpg = await heicParaJpg(dados);
+      if (jpg) {
+        out.push({ nome: nome.replace(/\.(heic|heif)$/i, ".jpg"), tipo: "image/jpeg", dados: jpg });
+        continue;
+      }
+    }
+    out.push({ nome, tipo, dados });
+  }
+  return out;
+}
+
+async function gravarAnexos(tarefaId: number, eventoId: number | null, autor: string, prontos: AnexoPronto[]) {
+  const sql = db();
+  for (const p of prontos) {
+    await sql`
+      INSERT INTO anexos (tarefa_id, evento_id, nome, tipo, tamanho, dados, autor)
+      VALUES (${tarefaId}, ${eventoId}, ${p.nome}, ${p.tipo}, ${p.dados.length}, ${p.dados}, ${autor})`;
+  }
+}
+
+/** Anexos da própria tarefa (na criação ou no bloco Anexos), fora do histórico. */
+export async function anexarNaTarefa(tarefaId: number, autor: string, arquivos: ArquivoEnviado[]) {
+  const prontos = await prepararAnexos(arquivos);
+  if (!prontos.length) throw new ErroValidacao("Escolha um arquivo para anexar");
+  const [existe] = await db()`SELECT 1 FROM tarefas WHERE id = ${tarefaId}`;
+  if (!existe) throw new ErroValidacao("Tarefa não encontrada");
+  await gravarAnexos(tarefaId, null, autor, prontos);
+}
+
+/** Cria a tarefa e guarda os anexos enviados junto. Arquivo inválido não deixa a tarefa pela metade. */
+export async function criarTarefaComAnexos(d: DadosTarefa, autor: string, arquivos: ArquivoEnviado[]) {
+  const prontos = await prepararAnexos(arquivos);
+  const id = await criarTarefa(d);
+  await gravarAnexos(id, null, autor, prontos);
+  return id;
+}
+
+/** Todos os anexos da tarefa (os da tarefa e os do histórico), sem os bytes. */
+export async function listarAnexos(tarefaId: number) {
+  return db()<AnexoInfo[]>`
+    SELECT id, evento_id, nome, tipo, tamanho, autor, criado_em::text, '/api/agentes/anexos/' || id AS url FROM anexos
+    WHERE tarefa_id = ${tarefaId} ORDER BY id`;
+}
+
+export async function buscarAnexo(id: number) {
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const [a] = await db()<(AnexoInfo & { tarefa_id: number; dados: Buffer })[]>`
+    SELECT id, tarefa_id, evento_id, nome, tipo, tamanho, autor, criado_em::text, '' AS url, dados FROM anexos WHERE id = ${id}`;
+  return a ?? null;
+}
+
+/** Só anexos da tarefa saem; os do histórico ficam, como as mensagens. */
+export async function excluirAnexo(tarefaId: number, id: number) {
+  const [a] = await db()<{ evento_id: number | null }[]>`SELECT evento_id FROM anexos WHERE id = ${id} AND tarefa_id = ${tarefaId}`;
+  if (!a) throw new ErroValidacao("Anexo não encontrado");
+  if (a.evento_id) throw new ErroValidacao("Anexos do histórico não podem ser apagados");
+  await db()`DELETE FROM anexos WHERE id = ${id}`;
 }
