@@ -12,7 +12,14 @@ import http from "node:http";
 import postgres from "postgres";
 import pino from "pino";
 import QRCode from "qrcode";
-import makeWASocket, { Browsers, BufferJSON, DisconnectReason, initAuthCreds, proto } from "@whiskeysockets/baileys";
+import makeWASocket, {
+  Browsers,
+  BufferJSON,
+  DisconnectReason,
+  fetchLatestWaWebVersion,
+  initAuthCreds,
+  proto,
+} from "@whiskeysockets/baileys";
 
 const url = process.env.DATABASE_URL;
 const segredo = process.env.SESSION_SECRET;
@@ -85,6 +92,25 @@ async function marcar(campos) {
 let sock = null;
 let querConectado = false;
 let tentativas = 0;
+let qrGerado = false; // algum QR apareceu desde o último clique em Conectar?
+let versaoWA = null;
+let versaoLidaEm = 0;
+
+/** Versão atual do WhatsApp Web. A que vem no Baileys envelhece e o WhatsApp passa a recusar a conexão (erro 405). */
+async function versaoAtual() {
+  if (versaoWA && Date.now() - versaoLidaEm < 6 * 3600 * 1000) return versaoWA;
+  try {
+    const r = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(10000) });
+    if (r?.version) {
+      versaoWA = r.version;
+      versaoLidaEm = Date.now();
+      log("versão do WhatsApp Web", versaoWA.join("."), r.isLatest ? "" : "(padrão do Baileys)");
+    }
+  } catch (e) {
+    log("não consegui ler a versão do WhatsApp Web:", e.message);
+  }
+  return versaoWA;
+}
 
 async function conectar() {
   querConectado = true;
@@ -92,13 +118,17 @@ async function conectar() {
   const auth = await estadoAuth();
   if (!auth.registrado) await marcar({ status: "aguardando_qr", qr: null, erro: null });
   log(auth.registrado ? "reconectando sessão salva" : "nova conexão, aguardando QR");
+  const version = await versaoAtual();
   const s = makeWASocket({
+    ...(version ? { version } : {}),
     auth: auth.state,
     logger,
     browser: Browsers.ubuntu("ady roadmap"),
     markOnlineOnConnect: false,
     syncFullHistory: false,
-    shouldSyncHistoryMessage: () => false,
+    // Recebe só o pacote inicial (traz o mapa de LIDs, sem ele a sessão fica instável) e os nomes; nada de histórico de conversas.
+    shouldSyncHistoryMessage: ({ syncType }) =>
+      syncType === proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP || syncType === proto.HistorySync.HistorySyncType.PUSH_NAME,
     generateHighQualityLinkPreview: false,
   });
   sock = s;
@@ -111,6 +141,7 @@ async function conectar() {
   s.ev.on("connection.update", async (u) => {
     try {
       if (u.qr) {
+        qrGerado = true;
         await marcar({ status: "aguardando_qr", qr: await QRCode.toDataURL(u.qr, { margin: 1, width: 320 }) });
       }
       if (u.connection === "open") {
@@ -123,6 +154,8 @@ async function conectar() {
       if (u.connection === "close") {
         if (sock === s) sock = null;
         const codigo = u.lastDisconnect?.error?.output?.statusCode;
+        log(`conexão fechada (código ${codigo}): ${u.lastDisconnect?.error?.message ?? ""}`);
+        if (codigo === 405) versaoLidaEm = 0; // versão recusada: lê de novo na próxima tentativa
         if (codigo === DisconnectReason.loggedOut) {
           log("sessão encerrada no celular; limpando");
           await sql`DELETE FROM whatsapp_auth`;
@@ -145,7 +178,11 @@ async function conectar() {
             qr: null,
             erro: codigo === 408
               ? "Não consegui falar com os servidores do WhatsApp. Tente de novo em alguns minutos."
-              : "O QR code expirou sem ser lido. Clique em Conectar para gerar outro.",
+              : codigo === 405
+                ? "O WhatsApp recusou a conexão antes de gerar o QR (código 405). Tente de novo em alguns minutos."
+                : qrGerado
+                  ? "O QR code expirou sem ser lido. Clique em Conectar para gerar outro."
+                  : `O WhatsApp fechou a conexão antes de gerar o QR (código ${codigo ?? "?"}). Tente de novo em alguns minutos.`,
           });
           return;
         }
@@ -310,6 +347,7 @@ async function tratarMensagem(s, m) {
 const COMANDOS = {
   "/conectar": async () => {
     tentativas = 0;
+    qrGerado = false;
     await conectar();
   },
   "/desconectar": desconectar,
