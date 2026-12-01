@@ -17,6 +17,7 @@ import makeWASocket, {
   BufferJSON,
   DisconnectReason,
   fetchLatestWaWebVersion,
+  downloadMediaMessage,
   initAuthCreds,
   proto,
 } from "@whiskeysockets/baileys";
@@ -282,6 +283,9 @@ async function grupoDemandas() {
   return cfgDemandas.grupo;
 }
 
+const LIMITE_AUDIO = 20 * 1024 * 1024;
+const LIMITE_IMAGEM = 5 * 1024 * 1024;
+
 /** Texto, mensagem citada e tipo de mídia. null = não é mensagem de gente (reação, aviso do sistema…). */
 function conteudo(msg) {
   let m = msg.message;
@@ -290,9 +294,29 @@ function conteudo(msg) {
   const texto =
     m.conversation ?? m.extendedTextMessage?.text ?? m.imageMessage?.caption ?? m.videoMessage?.caption ?? m.documentMessage?.caption ?? "";
   const ctx = m.extendedTextMessage?.contextInfo ?? m.imageMessage?.contextInfo ?? m.videoMessage?.contextInfo ?? m.documentMessage?.contextInfo;
-  const midia = m.audioMessage ? "audio" : m.imageMessage || m.videoMessage || m.documentMessage || m.stickerMessage ? "outra" : null;
+  const ctxAudio = m.audioMessage?.contextInfo;
+  const midia = m.audioMessage ? "audio" : m.imageMessage ? "imagem" : m.videoMessage || m.documentMessage || m.stickerMessage ? "outra" : null;
   if (!texto && !midia) return null;
-  return { texto, citadaId: ctx?.stanzaId ?? null, midia };
+  // Áudio e imagem são baixados e lidos pelo app (transcrição e IA que enxerga a imagem).
+  const info = m.audioMessage ?? m.imageMessage;
+  const baixar = midia === "audio" || midia === "imagem"
+    ? { tipo: midia, mime: info.mimetype || (midia === "audio" ? "audio/ogg" : "image/jpeg"), tamanho: Number(info.fileLength ?? 0) }
+    : null;
+  return { texto, citadaId: (ctx ?? ctxAudio)?.stanzaId ?? null, midia, baixar };
+}
+
+/** Baixa o áudio ou a imagem da mensagem. null quando passa do limite ou o download falha (o app avisa no grupo). */
+async function baixarMidia(s, m, b) {
+  const limite = b.tipo === "audio" ? LIMITE_AUDIO : LIMITE_IMAGEM;
+  if (b.tamanho > limite) return null;
+  try {
+    const buf = await downloadMediaMessage(m, "buffer", {}, { logger, reuploadRequest: s.updateMediaMessage });
+    if (!buf?.length || buf.length > limite) return null;
+    return { tipo: b.tipo, mime: b.mime, base64: buf.toString("base64") };
+  } catch (e) {
+    log(`não consegui baixar ${b.tipo}:`, e.message);
+    return null;
+  }
 }
 
 const soNumero = (jid) => (jid ?? "").split("@")[0].split(":")[0].replace(/\D/g, "");
@@ -312,11 +336,21 @@ async function tratarMensagem(s, m) {
   // Em grupo o autor pode vir como LID (id interno); o número de telefone fica em participantAlt.
   const participante = [m.key.participant, m.key.participantAlt].find((j) => j?.endsWith("@s.whatsapp.net"));
   const numero = m.key.fromMe ? soNumero(s.user?.id) : soNumero(participante);
+  const arquivo = c.baixar ? await baixarMidia(s, m, c.baixar) : null;
   const r = await fetch(`http://127.0.0.1:${PORTA_APP}/api/interno/demanda`, {
     method: "POST",
     headers: { "x-interno": TOKEN, "content-type": "application/json" },
-    body: JSON.stringify({ grupoId: jid, texto: c.texto, citadaId: c.citadaId, midia: c.midia, autor: m.pushName || numero, numero, deMim: !!m.key.fromMe }),
-    signal: AbortSignal.timeout(90000),
+    body: JSON.stringify({
+      grupoId: jid,
+      texto: c.texto,
+      citadaId: c.citadaId,
+      midia: c.midia,
+      arquivo,
+      autor: m.pushName || numero,
+      numero,
+      deMim: !!m.key.fromMe,
+    }),
+    signal: AbortSignal.timeout(180000), // transcrição + leitura pela IA
   });
   if (!r.ok) throw new Error(`app respondeu ${r.status} à demanda`);
   const { resposta, demandaId } = await r.json();

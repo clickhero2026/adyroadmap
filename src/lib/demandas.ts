@@ -1,11 +1,13 @@
 // Demandas pelo WhatsApp: o Rafael escreve um pedido (função, bug ou ajuste) no grupo de demandas,
 // o robô responde com a tarefa montada e só cria no quadro depois de um "ok".
 // O worker (scripts/whatsapp.mjs) só repassa as mensagens do grupo; toda a conversa é decidida aqui.
+// Áudio vira texto (transcrição) e imagem vai junto para a IA ler; a imagem é anexada à tarefa no "ok".
 import { db } from "./db";
-import { criarTarefa, ErroValidacao, registrarEvento } from "./dados";
+import { criarTarefa, enviarParaAgentes, ErroValidacao, registrarEvento, type ArquivoEnviado } from "./dados";
+import { dataBR, diasUteisDepois, hojeSP } from "./rotulos";
 
 export type TipoDemanda = "funcao" | "bug" | "ajuste";
-export type Proposta = { titulo: string; tipo: TipoDemanda; objetivo_id: number; peso: number; descricao: string };
+export type Proposta = { titulo: string; tipo: TipoDemanda; objetivo_id: number; peso: number; descricao: string; prazo?: string | null };
 export type Demanda = {
   id: number;
   criada_em: string;
@@ -24,8 +26,13 @@ export type MensagemRecebida = {
   numero: string; // só dígitos
   deMim: boolean; // mandada pelo próprio número conectado
   citadaId?: string | null; // id da mensagem respondida (citada), se houver
-  midia?: "audio" | "outra" | null; // mídia sem texto
+  midia?: "audio" | "imagem" | "outra" | null; // mídia que veio sem o arquivo (não deu para baixar) ou que não é lida (vídeo, figurinha…)
+  arquivo?: ArquivoMidia | null; // áudio ou imagem baixados pelo worker
 };
+
+/** Áudio ou imagem que chegou no grupo, em base64. */
+export type ArquivoMidia = { tipo: "audio" | "imagem"; mime: string; base64: string };
+export type Imagem = { mime: string; base64: string };
 
 export type Resposta = { resposta: string | null; demandaId?: number };
 
@@ -34,6 +41,11 @@ type ObjetivoResumo = { id: number; nome: string; area_nome: string; tipo: strin
 export const NOME_TIPO: Record<TipoDemanda, string> = { funcao: "Função nova", bug: "Bug", ajuste: "Ajuste" };
 const NOME_PESO: Record<number, string> = { 1: "P (pequena)", 2: "M (média)", 3: "G (grande)" };
 const PENDENTE_VALE_DIAS = 3;
+/** Prazo padrão em dias úteis por tamanho, quando ninguém falou de data (os agentes exigem prazo). */
+const PRAZO_PADRAO: Record<number, number> = { 1: 2, 2: 5, 3: 10 };
+const LIMITE_AUDIO_MB = 20;
+const LIMITE_IMAGEM_MB = 5; // limite da IA para ler uma imagem
+const TIPOS_IMAGEM = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 export const PREFIXO = "🤖";
 
 // ---------- configuração ----------
@@ -90,6 +102,8 @@ export async function ultimasDemandas(n = 10) {
 
 export type EntradaIA = {
   texto: string;
+  imagens?: Imagem[]; // print ou foto mandada junto (a IA olha a imagem)
+  deAudio?: boolean; // o texto é a transcrição de um áudio
   objetivos: ObjetivoResumo[];
   aberta: { pedido: string; proposta: Proposta } | null; // pedido ainda sem ok, para saber se a mensagem é ajuste
 };
@@ -97,7 +111,8 @@ export type SaidaIA = Partial<Proposta> & { acao?: "nova" | "ajuste" };
 export type LeitorIA = (e: EntradaIA) => Promise<SaidaIA>;
 
 /** Leitura por regras simples (título = começo do texto, objetivo em aberto). Usada nos testes. */
-export const leitorSimples: LeitorIA = async ({ texto, aberta }) => {
+export const leitorSimples: LeitorIA = async ({ texto: bruto, aberta, imagens }) => {
+  const texto = bruto || (imagens?.length ? "Ver imagem anexada" : "");
   if (aberta) {
     // Sem IA não dá para reescrever: o ajuste entra no fim da descrição.
     return { acao: "ajuste", ...aberta.proposta, descricao: `${aberta.proposta.descricao}\n\nAjuste: ${texto}` };
@@ -129,6 +144,10 @@ const SCHEMA_PROPOSTA = {
       description: "id do objetivo da lista que mais combina com o pedido. Use 0 só se nenhum tiver relação; aí o robô pergunta ao Rafael.",
     },
     peso: { type: "integer", enum: [1, 2, 3], description: "Tamanho: 1 pequeno (horas), 2 médio (1 a 3 dias), 3 grande (mais que isso)" },
+    prazo: {
+      type: "string",
+      description: "Data de entrega AAAA-MM-DD, só se a pessoa falou de prazo (\"até sexta\", \"dia 10\"). Senão, string vazia.",
+    },
     descricao: {
       type: "string",
       description:
@@ -139,10 +158,12 @@ const SCHEMA_PROPOSTA = {
 };
 
 /** Texto enviado à IA: lista de objetivos, pedido em aberto (se houver) e a mensagem nova. */
-function promptIA({ texto, objetivos, aberta }: EntradaIA) {
+function promptIA(e: EntradaIA) {
+  const { texto, objetivos, aberta } = e;
   const lista = objetivos.map((o) => `${o.id} | ${o.area_nome} | ${o.nome}`).join("\n");
   const partes = [
     "Você recebe pedidos de trabalho para o time que desenvolve o ady (app de marketing para pequenos negócios) e monta a tarefa para o painel.",
+    `Hoje é ${hojeSP()} (${new Intl.DateTimeFormat("pt-BR", { weekday: "long", timeZone: "America/Sao_Paulo" }).format(new Date())}).`,
     `Objetivos do roadmap (id | área | nome):\n${lista}`,
   ];
   if (aberta) {
@@ -151,7 +172,15 @@ function promptIA({ texto, objetivos, aberta }: EntradaIA) {
       "Se a nova mensagem corrige ou complementa esse pedido, devolva acao=ajuste com a proposta inteira já corrigida. Se for outro pedido, acao=nova.",
     );
   }
-  partes.push(`Nova mensagem:\n${texto}`);
+  if (e.deAudio) {
+    partes.push("A nova mensagem é a transcrição automática de um áudio: pode ter fala solta e palavras trocadas. Entenda a intenção e escreva a tarefa limpa.");
+  }
+  if (e.imagens?.length) {
+    partes.push(
+      "A nova mensagem veio com imagem (normalmente um print da tela do ady ou uma foto do problema). Olhe a imagem para entender o pedido e diga na descrição o que ela mostra de importante (qual tela, mensagem de erro, o que está errado). A imagem será anexada à tarefa.",
+    );
+  }
+  partes.push(`Nova mensagem:\n${texto || "(sem texto, só a imagem)"}`);
   return partes.join("\n\n");
 }
 
@@ -169,7 +198,17 @@ export const leitorOpenRouter: LeitorIA = async (e) => {
       max_tokens: 1500,
       tools: [{ type: "function", function: { name: "proposta", description: "Tarefa montada a partir do pedido", parameters: SCHEMA_PROPOSTA } }],
       tool_choice: { type: "function", function: { name: "proposta" } },
-      messages: [{ role: "user", content: promptIA(e) }],
+      messages: [
+        {
+          role: "user",
+          content: e.imagens?.length
+            ? [
+                ...e.imagens.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mime};base64,${i.base64}` } })),
+                { type: "text", text: promptIA(e) },
+              ]
+            : promptIA(e),
+        },
+      ],
     }),
     signal: AbortSignal.timeout(60000),
   });
@@ -194,7 +233,15 @@ export const leitorClaude: LeitorIA = async (e) => {
       max_tokens: 1500,
       tools: [{ name: "proposta", description: "Tarefa montada a partir do pedido", input_schema: SCHEMA_PROPOSTA }],
       tool_choice: { type: "tool", name: "proposta" },
-      messages: [{ role: "user", content: promptIA(e) }],
+      messages: [
+        {
+          role: "user",
+          content: [
+            ...(e.imagens ?? []).map((i) => ({ type: "image", source: { type: "base64", media_type: i.mime, data: i.base64 } })),
+            { type: "text", text: promptIA(e) },
+          ],
+        },
+      ],
     }),
     signal: AbortSignal.timeout(60000),
   });
@@ -223,6 +270,78 @@ function leitor(): LeitorIA | null {
   return ia === "openrouter" ? leitorOpenRouter : ia === "anthropic" ? leitorClaude : null;
 }
 
+// ---------- transcrição de áudio ----------
+
+export type Transcritor = (audio: Buffer, mime: string) => Promise<string>;
+
+/** Formato do áudio pelo tipo (o WhatsApp manda "audio/ogg; codecs=opus"). */
+export function formatoAudio(mime: string) {
+  const m = mime.toLowerCase();
+  if (m.includes("ogg") || m.includes("opus")) return "ogg";
+  if (m.includes("mp4") || m.includes("m4a")) return "m4a";
+  if (m.includes("mpeg") || m.includes("mp3")) return "mp3";
+  if (m.includes("wav")) return "wav";
+  if (m.includes("webm")) return "webm";
+  if (m.includes("aac")) return "aac";
+  return "ogg";
+}
+
+/** Transcreve pelo OpenRouter, com a mesma OPENROUTER_API_KEY da leitura dos pedidos. */
+export const transcreverOpenRouter: Transcritor = async (audio, mime) => {
+  const r = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${process.env.OPENROUTER_API_KEY ?? ""}`,
+      "x-title": "ady roadmap",
+    },
+    body: JSON.stringify({
+      model: process.env.OPENROUTER_TRANSCRICAO_MODEL || "openai/whisper-1",
+      input_audio: { data: audio.toString("base64"), format: formatoAudio(mime) },
+      language: "pt",
+    }),
+    signal: AbortSignal.timeout(90000),
+  });
+  if (!r.ok) throw new Error(`OpenRouter (transcrição) respondeu ${r.status}: ${(await r.text()).slice(0, 300)}`);
+  const corpo = (await r.json()) as { text?: string };
+  return String(corpo.text ?? "").trim();
+};
+
+/** Transcreve direto na OpenAI. Precisa de OPENAI_API_KEY (alternativa a quem só tem a chave da Anthropic). */
+export const transcreverOpenAI: Transcritor = async (audio, mime) => {
+  const form = new FormData();
+  form.append("file", new Blob([new Uint8Array(audio)], { type: mime.split(";")[0] }), `audio.${formatoAudio(mime)}`);
+  form.append("model", process.env.OPENAI_TRANSCRICAO_MODEL || "gpt-4o-mini-transcribe");
+  form.append("language", "pt");
+  const r = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { authorization: `Bearer ${process.env.OPENAI_API_KEY ?? ""}` },
+    body: form,
+    signal: AbortSignal.timeout(90000),
+  });
+  if (!r.ok) throw new Error(`OpenAI (transcrição) respondeu ${r.status}: ${(await r.text()).slice(0, 300)}`);
+  const corpo = (await r.json()) as { text?: string };
+  return String(corpo.text ?? "").trim();
+};
+
+/** Quem transcreve: OpenRouter (mesma chave dos pedidos) ou OpenAI. A API da Anthropic não transcreve áudio. */
+export function transcricaoConfigurada(): "openrouter" | "openai" | null {
+  if (process.env.OPENROUTER_API_KEY) return "openrouter";
+  if (process.env.OPENAI_API_KEY) return "openai";
+  return null;
+}
+
+let transcritorDeTeste: Transcritor | null = null;
+/** Só para testes: troca a transcrição por uma função conhecida (null volta ao normal). */
+export function usarTranscritor(t: Transcritor | null) {
+  transcritorDeTeste = t;
+}
+function transcritor(): Transcritor | null {
+  if (transcritorDeTeste) return transcritorDeTeste;
+  const t = transcricaoConfigurada();
+  return t === "openrouter" ? transcreverOpenRouter : t === "openai" ? transcreverOpenAI : null;
+}
+
 /** Corrige o que veio da IA: campos faltando, objetivo inexistente (vira 0 = a definir), tamanho fora de 1 a 3. */
 function arrumar(s: SaidaIA, base: Proposta | null, texto: string, objetivos: ObjetivoResumo[]): Proposta {
   const ids = new Set(objetivos.map((o) => o.id));
@@ -232,12 +351,14 @@ function arrumar(s: SaidaIA, base: Proposta | null, texto: string, objetivos: Ob
     : (base?.tipo ?? tipoPorPalavras(texto));
   const objetivo = Number(s.objetivo_id);
   const peso = Number(s.peso);
+  const prazoIA = /^\d{4}-\d{2}-\d{2}$/.test(String(s.prazo ?? "")) && String(s.prazo) >= hojeSP() ? String(s.prazo) : null;
   return {
     titulo,
     tipo,
     objetivo_id: ids.has(objetivo) ? objetivo : base && ids.has(base.objetivo_id) ? base.objetivo_id : 0,
     peso: [1, 2, 3].includes(peso) ? peso : (base?.peso ?? 2),
     descricao: String(s.descricao ?? base?.descricao ?? texto).trim().slice(0, 10000) || texto,
+    prazo: prazoIA ?? base?.prazo ?? null,
   };
 }
 
@@ -261,26 +382,33 @@ function linkTarefa(id: number) {
   return `${base}/app/tarefas/${id}`;
 }
 
-export function textoProposta(p: Proposta, objetivo: ObjetivoResumo | undefined, ajuste: boolean) {
+/** Prazo que vai para a tarefa: o que a pessoa disse ou o padrão pelo tamanho. */
+export function prazoDa(p: Proposta) {
+  return p.prazo || diasUteisDepois(hojeSP(), PRAZO_PADRAO[p.peso] ?? 5);
+}
+
+export function textoProposta(p: Proposta, objetivo: ObjetivoResumo | undefined, ajuste: boolean, ouvido?: string) {
   return [
     `${PREFIXO} *${ajuste ? "Tarefa ajustada" : "Nova tarefa"}*`,
+    ...(ouvido ? [`🎤 _Ouvi:_ "${ouvido.length > 400 ? `${ouvido.slice(0, 397)}…` : ouvido}"`] : []),
     "",
     `*${p.titulo}*`,
     `${NOME_TIPO[p.tipo]} · tamanho ${NOME_PESO[p.peso]}`,
     objetivo ? `Objetivo: ${objetivo.nome} (${objetivo.area_nome})` : "Objetivo: *ainda não sei*. Diga em qual área ou objetivo isso entra.",
+    `Prazo: ${dataBR(prazoDa(p))}${p.prazo ? "" : " (pelo tamanho)"}`,
     "",
     p.descricao,
     "",
-    "Responda *ok* para criar no quadro, *cancelar* para descartar, ou escreva o que mudar.",
+    "Responda *ok* para criar e mandar para o time de agentes, *cancelar* para descartar, ou escreva o que mudar.",
   ].join("\n");
 }
 
 const TEXTO_AJUDA = [
   `${PREFIXO} *Como mandar uma demanda*`,
   "",
-  "1. Escreva o pedido aqui do seu jeito (função nova, bug ou ajuste).",
+  "1. Mande o pedido do seu jeito: texto, áudio ou print (função nova, bug ou ajuste).",
   "2. Eu respondo com a tarefa montada.",
-  "3. Responda *ok* para criar no quadro, *cancelar* para descartar, ou escreva o que mudar (ex.: \"é na área de Agenda\", \"é grande\").",
+  "3. Responda *ok* para criar e mandar para o time de agentes, *cancelar* para descartar, ou escreva o que mudar (ex.: \"é na área de Agenda\", \"é grande\", \"prazo sexta\").",
   "",
   "Com mais de um pedido esperando, responda citando a minha mensagem do pedido certo.",
 ].join("\n");
@@ -314,18 +442,52 @@ function autorizado(cfg: ConfigDemandas, m: MensagemRecebida) {
   return m.deMim || (!!m.numero && cfg.numeros.includes(m.numero));
 }
 
+/** Áudio vira texto; imagem segue para a IA. Devolve uma resposta pronta quando não dá para seguir. */
+async function lerMidia(m: MensagemRecebida): Promise<{ texto: string; imagem: Imagem | null; ouvido?: string } | { resposta: string }> {
+  const legenda = (m.texto ?? "").trim();
+  const a = m.arquivo;
+  if (a?.tipo === "audio") {
+    const t = transcritor();
+    if (!t) return { resposta: `${PREFIXO} A transcrição de áudio não está configurada no painel. Pode escrever o pedido?` };
+    const bytes = Buffer.from(a.base64, "base64");
+    if (!bytes.length) return { resposta: `${PREFIXO} Não consegui baixar o áudio. Mande de novo?` };
+    if (bytes.length > LIMITE_AUDIO_MB * 1024 * 1024) return { resposta: `${PREFIXO} Esse áudio é longo demais para mim. Mande um mais curto ou escreva.` };
+    let ouvido: string;
+    try {
+      ouvido = await t(bytes, a.mime);
+    } catch (e) {
+      console.error("[demandas] falha ao transcrever o áudio:", (e as Error).message);
+      return { resposta: `${PREFIXO} Não consegui ouvir o áudio agora (a transcrição não respondeu). Mande de novo em alguns minutos ou escreva.` };
+    }
+    if (!ouvido) return { resposta: `${PREFIXO} Não entendi nada nesse áudio. Pode gravar de novo ou escrever?` };
+    return { texto: legenda ? `${legenda}\n${ouvido}` : ouvido, imagem: null, ouvido };
+  }
+  if (a?.tipo === "imagem") {
+    const mime = a.mime.split(";")[0].trim().toLowerCase();
+    const tamanho = Math.floor((a.base64.length * 3) / 4);
+    if (!TIPOS_IMAGEM.has(mime) || !tamanho) return { resposta: `${PREFIXO} Não consegui abrir essa imagem. Mande como foto (não como arquivo) ou descreva em texto.` };
+    if (tamanho > LIMITE_IMAGEM_MB * 1024 * 1024) return { resposta: `${PREFIXO} Essa imagem é grande demais para eu ler. Mande um print menor.` };
+    return { texto: legenda, imagem: { mime, base64: a.base64 } };
+  }
+  if (!legenda) {
+    if (m.midia === "audio") return { resposta: `${PREFIXO} Não consegui baixar o áudio. Mande de novo?` };
+    if (m.midia === "imagem") return { resposta: `${PREFIXO} Não consegui baixar a imagem. Mande de novo?` };
+    if (m.midia) return { resposta: `${PREFIXO} Ainda não entendo vídeo, figurinha nem arquivo. Mande o pedido em texto, áudio ou print.` };
+  }
+  return { texto: legenda, imagem: null };
+}
+
 export async function receberMensagem(m: MensagemRecebida): Promise<Resposta> {
   const cfg = await configDemandas();
   if (!cfg.ativo || !cfg.grupo_id || m.grupoId !== cfg.grupo_id || !autorizado(cfg, m)) return { resposta: null };
-  const texto = (m.texto ?? "").trim();
-  if (texto.startsWith(PREFIXO)) return { resposta: null }; // mensagem do próprio robô
-  if (!texto) {
-    if (m.midia === "audio") return { resposta: `${PREFIXO} Ainda não entendo áudio. Pode escrever o pedido?` };
-    if (m.midia) return { resposta: `${PREFIXO} Para virar tarefa, mande o pedido em texto (pode ser na legenda da imagem).` };
-    return { resposta: null };
-  }
+  if ((m.texto ?? "").trim().startsWith(PREFIXO)) return { resposta: null }; // mensagem do próprio robô
+  const lido = await lerMidia(m);
+  if ("resposta" in lido) return { resposta: lido.resposta };
+  const { texto, imagem, ouvido } = lido;
+  if (!texto && !imagem) return { resposta: null };
 
-  const cmd = comando(texto);
+  // Comandos (ok, cancelar, ajuda) valem por texto ou falados no áudio; imagem é sempre conteúdo do pedido.
+  const cmd = imagem ? "" : comando(texto);
   if (AJUDA.has(cmd)) return { resposta: TEXTO_AJUDA };
   const { demanda, citada } = await demandaAlvo(m.citadaId);
 
@@ -335,12 +497,13 @@ export async function receberMensagem(m: MensagemRecebida): Promise<Resposta> {
     if (demanda.status === "cancelada") return { resposta: `${PREFIXO} Esse pedido já tinha sido descartado.` };
     if (CANCELA.has(cmd)) {
       await db()`UPDATE demandas SET status = 'cancelada', atualizada_em = now() WHERE id = ${demanda.id}`;
+      await db()`DELETE FROM demanda_arquivos WHERE demanda_id = ${demanda.id}`;
       return { resposta: `${PREFIXO} Descartado: _${demanda.proposta.titulo}_.` };
     }
     return criar(demanda, m.autor);
   }
 
-  // Texto livre: ajuste do pedido em aberto ou pedido novo.
+  // Texto livre (ou áudio, ou imagem): ajuste do pedido em aberto ou pedido novo.
   const l = leitor();
   if (!l) return { resposta: `${PREFIXO} A IA não está configurada no painel, então ainda não consigo ler pedidos.` };
   const objetivos = await objetivosAtivos();
@@ -349,50 +512,96 @@ export async function receberMensagem(m: MensagemRecebida): Promise<Resposta> {
   // Na leitura por regras não dá para saber se texto solto é ajuste: só vale como ajuste quando cita o pedido.
   let saida: SaidaIA;
   try {
-    saida = await l({ texto, objetivos, aberta: l === leitorSimples && !citada ? null : emAberto });
+    saida = await l({
+      texto,
+      objetivos,
+      aberta: l === leitorSimples && !citada ? null : emAberto,
+      ...(imagem ? { imagens: [imagem] } : {}),
+      ...(ouvido ? { deAudio: true } : {}),
+    });
   } catch (e) {
     console.error("[demandas] falha ao ler o pedido com a IA:", (e as Error).message);
     return { resposta: `${PREFIXO} Não consegui ler o pedido agora (a IA não respondeu). Mande de novo em alguns minutos.` };
   }
   // Mensagem citando o pedido é sempre ajuste dele.
   const ajuste = !!aberta && (citada || saida.acao === "ajuste");
-  const proposta = arrumar(saida, ajuste ? aberta!.proposta : null, texto, objetivos);
+  const proposta = arrumar(saida, ajuste ? aberta!.proposta : null, texto || "Ver imagem anexada", objetivos);
   const objetivo = objetivos.find((o) => o.id === proposta.objetivo_id);
+  const origem = ouvido ? " (áudio)" : imagem ? " (imagem)" : "";
+  const linha = `${m.autor}${origem}: ${texto || "[imagem sem texto]"}`;
   const sql = db();
   let id: number;
   if (ajuste) {
     id = aberta!.id;
-    await sql`UPDATE demandas SET proposta = ${sql.json(proposta)}, pedido = ${`${aberta!.pedido}\n\n${m.autor}: ${texto}`},
+    await sql`UPDATE demandas SET proposta = ${sql.json(proposta)}, pedido = ${`${aberta!.pedido}\n\n${linha}`},
       atualizada_em = now(), msg_id = NULL WHERE id = ${id}`;
   } else {
     [{ id }] = await sql<{ id: number }[]>`
-      INSERT INTO demandas (autor, pedido, proposta) VALUES (${m.autor}, ${`${m.autor}: ${texto}`}, ${sql.json(proposta)})
+      INSERT INTO demandas (autor, pedido, proposta) VALUES (${m.autor}, ${linha}, ${sql.json(proposta)})
       RETURNING id`;
   }
-  return { resposta: textoProposta(proposta, objetivo, ajuste), demandaId: id };
+  if (imagem) {
+    const ext = imagem.mime.split("/")[1].replace("jpeg", "jpg");
+    const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM demanda_arquivos WHERE demanda_id = ${id}`;
+    await sql`INSERT INTO demanda_arquivos (demanda_id, nome, tipo, dados)
+      VALUES (${id}, ${`whatsapp-${id}-${n + 1}.${ext}`}, ${imagem.mime}, ${Buffer.from(imagem.base64, "base64")})`;
+  }
+  return { resposta: textoProposta(proposta, objetivo, ajuste, ouvido), demandaId: id };
 }
 
+/** Imagens guardadas do pedido, no formato que o histórico da tarefa aceita como anexo. */
+async function arquivosDaDemanda(id: number): Promise<ArquivoEnviado[]> {
+  const linhas = await db()<{ nome: string; dados: Buffer }[]>`SELECT nome, dados FROM demanda_arquivos WHERE demanda_id = ${id} ORDER BY id`;
+  return linhas.slice(-10).map((a) => ({
+    name: a.nome,
+    size: a.dados.length,
+    arrayBuffer: async () => a.dados.buffer.slice(a.dados.byteOffset, a.dados.byteOffset + a.dados.length) as ArrayBuffer,
+  }));
+}
+
+/** No "ok": cria a tarefa (com prazo), guarda o pedido e as imagens no histórico e manda para o time de agentes. */
 async function criar(d: Demanda, autor: string): Promise<Resposta> {
   const p = d.proposta;
   if (!p.objetivo_id) {
     return { resposta: `${PREFIXO} Antes de criar, me diga em qual área ou objetivo essa tarefa entra.` };
   }
   const descricao = `${p.descricao}\n\n**Tipo:** ${NOME_TIPO[p.tipo] ?? p.tipo}`;
+  const quem = autor || "WhatsApp";
   let tarefaId: number;
   try {
-    tarefaId = await criarTarefa({ objetivo_id: p.objetivo_id, titulo: p.titulo, peso: p.peso, descricao });
+    tarefaId = await criarTarefa({ objetivo_id: p.objetivo_id, titulo: p.titulo, peso: p.peso, descricao, prazo: prazoDa(p) });
   } catch (e) {
     if (e instanceof ErroValidacao) return { resposta: `${PREFIXO} Não consegui criar: ${e.message}.` };
     throw e;
   }
-  await registrarEvento(tarefaId, autor || "WhatsApp", "registro", `Pedido recebido pelo WhatsApp:\n\n${d.pedido}`);
   await db()`UPDATE demandas SET status = 'criada', tarefa_id = ${tarefaId}, atualizada_em = now() WHERE id = ${d.id}`;
+  const pedido = `Pedido recebido pelo WhatsApp:\n\n${d.pedido}`;
+  const imagens = await arquivosDaDemanda(d.id);
+  try {
+    await registrarEvento(tarefaId, quem, "registro", pedido, imagens);
+  } catch (e) {
+    if (!(e instanceof ErroValidacao)) throw e;
+    // Imagem recusada pelo painel não pode segurar a tarefa: guarda só o texto.
+    await registrarEvento(tarefaId, quem, "registro", `${pedido}\n\n(As imagens não puderam ser anexadas: ${e.message}.)`);
+  }
+  await db()`DELETE FROM demanda_arquivos WHERE demanda_id = ${d.id}`;
+
+  // Toda demanda do grupo vai direto para o time de agentes.
+  let agentes = "Mandei para o time de agentes. A spec chega no painel para você aprovar.";
+  try {
+    await enviarParaAgentes(tarefaId, quem, "Enviada para os agentes automaticamente (pedido do grupo de demandas do WhatsApp)");
+  } catch (e) {
+    if (!(e instanceof ErroValidacao)) throw e;
+    agentes = `⚠️ Não consegui mandar para os agentes: ${e.message}. Mande pelo painel.`;
+  }
   const [o] = await db()<{ nome: string }[]>`SELECT nome FROM objetivos WHERE id = ${p.objetivo_id}`;
   const outras = await pendentesAlem(d.id);
   return {
     resposta: [
       `${PREFIXO} ✅ Criada no quadro: *${p.titulo}*`,
-      `Objetivo: ${o?.nome ?? "?"}`,
+      `Objetivo: ${o?.nome ?? "?"} · prazo ${dataBR(prazoDa(p))}`,
+      ...(imagens.length ? [`${imagens.length === 1 ? "1 imagem anexada" : `${imagens.length} imagens anexadas`} à tarefa.`] : []),
+      agentes,
       linkTarefa(tarefaId),
       ...(outras ? ["", `Ainda ${outras === 1 ? "tem 1 pedido esperando" : `tem ${outras} pedidos esperando`} confirmação.`] : []),
     ].join("\n"),

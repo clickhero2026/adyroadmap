@@ -206,6 +206,18 @@ export const demandas = pgTable("demandas", {
   msgId: text("msg_id"), // mensagem do robô com a proposta (para responder citando)
 });
 
+// Imagens que chegaram no grupo de demandas, guardadas até o pedido virar tarefa (aí vão para o histórico dela).
+export const demandaArquivos = pgTable("demanda_arquivos", {
+  id: serial("id").primaryKey(),
+  demandaId: integer("demanda_id")
+    .notNull()
+    .references(() => demandas.id, { onDelete: "cascade" }),
+  nome: text("nome").notNull(),
+  tipo: text("tipo").notNull(), // image/jpeg | image/png | ...
+  dados: bytea("dados").notNull(),
+  criadoEm: timestamp("criado_em", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // Mensagens do grupo de demandas já tratadas (evita tratar duas vezes quando o WhatsApp reenvia).
 export const whatsappRecebidas = pgTable("whatsapp_recebidas", {
   msgId: text("msg_id").primaryKey(),

@@ -1,15 +1,22 @@
-// Testes da conversa de demandas pelo WhatsApp (src/lib/demandas.ts): quem pode mandar, proposta, ajuste, ok e cancelar.
+// Testes da conversa de demandas pelo WhatsApp (src/lib/demandas.ts): quem pode mandar, proposta, ajuste, ok e cancelar,
+// áudio (transcrição), imagem (vai para a IA e vira anexo) e envio automático para o time de agentes.
 // Precisa de um Postgres vazio em TEST_DATABASE_URL; o banco é recriado do zero. A IA é trocada por funções conhecidas.
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import postgres from "postgres";
 import { runMigrations } from "../scripts/migrate.mjs";
 
+// Começo de um JPG de verdade (o painel confere os primeiros bytes do anexo).
+const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]);
+const imagem = (texto = "") => ({ texto, arquivo: { tipo: "imagem", mime: "image/jpeg", base64: JPG.toString("base64") } });
+const audio = { arquivo: { tipo: "audio", mime: "audio/ogg; codecs=opus", base64: Buffer.from("OggS-falso").toString("base64") } };
+
 const url = process.env.TEST_DATABASE_URL;
 const GRUPO = "120363000000000000@g.us";
 let sql;
 let dm; // src/lib/demandas.ts
 let d; // src/lib/dados.ts
+let diasUteisDepois, hojeSP; // src/lib/rotulos.ts
 
 before(async () => {
   if (!url) throw new Error("Defina TEST_DATABASE_URL para rodar os testes");
@@ -22,6 +29,7 @@ before(async () => {
   delete process.env.OPENROUTER_API_KEY;
   dm = await import("../src/lib/demandas.ts");
   d = await import("../src/lib/dados.ts");
+  ({ diasUteisDepois, hojeSP } = await import("../src/lib/rotulos.ts"));
   sql = postgres(url, { max: 1, onnotice: () => {} });
   await sql`INSERT INTO areas (id, nome, ordem) VALUES (1, 'Agenda', 1), (2, 'Geral', 2)`;
   await sql`INSERT INTO objetivos (id, nome, area_id) VALUES (1, 'Calendário de posts', 1), (2, 'Entrada', 2)`;
@@ -35,6 +43,7 @@ after(async () => {
 
 beforeEach(async () => {
   dm.usarLeitor(dm.leitorSimples);
+  dm.usarTranscritor(null);
   await sql`DELETE FROM demandas`;
   await dm.salvarConfigDemandas({ grupo_id: GRUPO, ativo: true, numeros: "+55 (11) 98888-7777" });
 });
@@ -85,11 +94,14 @@ test("objetivo em aberto: robô pergunta, ok não cria até definir; com objetiv
   assert.equal(dem.status, "criada");
   const t = await d.buscarTarefa(dem.tarefa_id);
   assert.equal(t.objetivo_id, 2);
-  assert.equal(t.status, "a_fazer");
   assert.equal(t.peso, 2);
   assert.match(t.descricao, /\*\*Tipo:\*\* Bug/);
+  // Vai direto para o time de agentes, com prazo padrão pelo tamanho (M = 5 dias úteis).
+  assert.equal(t.etapa_agente, "na_fila");
+  assert.equal(t.prazo, diasUteisDepois(hojeSP(), 5));
+  assert.match(ok.resposta, /Mandei para o time de agentes/);
   const eventos = await d.listarEventos(t.id);
-  assert.equal(eventos.length, 1);
+  assert.deepEqual(eventos.map((e) => e.tipo), ["registro", "envio"]);
   assert.match(eventos[0].texto, /Pedido recebido pelo WhatsApp/);
   assert.match(ok.resposta, new RegExp(`/app/tarefas/${t.id}`));
 
@@ -171,9 +183,10 @@ test("dois pedidos: ok citando confirma o certo", async () => {
   assert.match(aj.resposta, /Ajuste: é na tela de agenda/);
 });
 
-test("áudio e ajuda", async () => {
-  assert.match((await msg("", { midia: "audio" })).resposta, /não entendo áudio/);
-  assert.match((await msg("", { midia: "outra" })).resposta, /legenda/);
+test("mídia que não deu para baixar ou que não é lida, e ajuda", async () => {
+  assert.match((await msg("", { midia: "audio" })).resposta, /baixar o áudio/);
+  assert.match((await msg("", { midia: "imagem" })).resposta, /baixar a imagem/);
+  assert.match((await msg("", { midia: "outra" })).resposta, /vídeo, figurinha/);
   assert.equal((await msg("")).resposta, null);
   assert.match((await msg("ajuda")).resposta, /Como mandar uma demanda/);
 });
@@ -210,4 +223,126 @@ test("OpenRouter: com a chave, manda o pedido no formato da OpenAI e lê a respo
     delete process.env.OPENROUTER_API_KEY;
     delete process.env.ANTHROPIC_API_KEY;
   }
+});
+
+test("áudio: transcreve, mostra o que ouviu e o ok falado confirma", async () => {
+  assert.match((await msg("", audio)).resposta, /transcrição de áudio não está configurada/);
+  const ouvidos = [];
+  dm.usarTranscritor(async (buf, mime) => {
+    ouvidos.push(mime);
+    return ouvidos.length === 1 ? "é, o calendário não tá salvando post no domingo, bug" : "Ok.";
+  });
+  const chamadas = [];
+  dm.usarLeitor(async (e) => {
+    chamadas.push(e);
+    return { ...(await dm.leitorSimples(e)), objetivo_id: 1 };
+  });
+  const r = await msg("", audio);
+  assert.equal(ouvidos[0], "audio/ogg; codecs=opus");
+  assert.match(r.resposta, /🎤 _Ouvi:_ "é, o calendário não tá salvando/);
+  assert.match(r.resposta, /Bug · tamanho M/);
+  assert.equal(chamadas[0].deAudio, true);
+  const [dem] = await sql`SELECT pedido FROM demandas WHERE id = ${r.demandaId}`;
+  assert.match(dem.pedido, /^Rafael \(áudio\): é, o calendário/);
+
+  const ok = await msg("", audio);
+  assert.match(ok.resposta, /✅ Criada no quadro/);
+  assert.equal(chamadas.length, 1, "ok falado é comando, não vai para a IA");
+
+  // Transcrição fora do ar: avisa e não guarda nada.
+  dm.usarTranscritor(async () => {
+    throw new Error("timeout");
+  });
+  const original = console.error;
+  console.error = () => {};
+  try {
+    assert.match((await msg("", audio)).resposta, /Não consegui ouvir o áudio/);
+  } finally {
+    console.error = original;
+  }
+  assert.equal(await pendentes(), 0);
+});
+
+test("imagem: vai para a IA, fica guardada e vira anexo da tarefa no ok", async () => {
+  const chamadas = [];
+  dm.usarLeitor(async (e) => {
+    chamadas.push(e);
+    if (e.aberta) return { ...e.aberta.proposta, acao: "ajuste", descricao: `${e.aberta.proposta.descricao} Print: tela de erro.` };
+    return { acao: "nova", titulo: "Corrigir erro ao publicar", tipo: "bug", objetivo_id: 1, peso: 1, prazo: "2099-01-10", descricao: "A tela mostra erro 500." };
+  });
+  // Print sem legenda já vira pedido.
+  const r = await msg("", imagem());
+  assert.equal(chamadas[0].imagens.length, 1);
+  assert.equal(chamadas[0].imagens[0].mime, "image/jpeg");
+  assert.match(r.resposta, /\*Corrigir erro ao publicar\*/);
+  assert.match(r.resposta, /Prazo: 10\/01\/2099\n/);
+  // Segundo print com legenda: ajuste do mesmo pedido, imagem também guardada.
+  const aj = await msg("e aqui o outro print", imagem("e aqui o outro print"));
+  assert.equal(aj.demandaId, r.demandaId);
+  const arqs = await sql`SELECT nome, tipo FROM demanda_arquivos WHERE demanda_id = ${r.demandaId} ORDER BY id`;
+  assert.deepEqual(arqs.map((a) => a.nome), [`whatsapp-${r.demandaId}-1.jpg`, `whatsapp-${r.demandaId}-2.jpg`]);
+  const [dem0] = await sql`SELECT pedido FROM demandas WHERE id = ${r.demandaId}`;
+  assert.match(dem0.pedido, /Rafael \(imagem\): \[imagem sem texto\]/);
+
+  // "ok" na legenda de uma imagem não é comando.
+  const ok = await msg("ok");
+  assert.match(ok.resposta, /2 imagens anexadas/);
+  const [dem] = await sql`SELECT tarefa_id FROM demandas WHERE id = ${r.demandaId}`;
+  const t = await d.buscarTarefa(dem.tarefa_id);
+  assert.equal(t.prazo, "2099-01-10", "prazo dito na conversa vale");
+  assert.equal(t.etapa_agente, "na_fila");
+  const eventos = await d.listarEventos(t.id);
+  assert.equal(eventos[0].anexos.length, 2);
+  assert.equal(eventos[0].anexos[0].tipo, "image/jpeg");
+  assert.equal((await sql`SELECT count(*)::int AS n FROM demanda_arquivos`)[0].n, 0, "depois de anexar, sai da área de espera");
+
+  // Imagem que não é imagem de verdade.
+  assert.match((await msg("", { arquivo: { tipo: "imagem", mime: "video/mp4", base64: "AAAA" } })).resposta, /Não consegui abrir/);
+});
+
+test("cancelar apaga as imagens guardadas do pedido", async () => {
+  dm.usarLeitor(async (e) => ({ ...(await dm.leitorSimples(e)), objetivo_id: 1 }));
+  await msg("", imagem());
+  assert.equal((await sql`SELECT count(*)::int AS n FROM demanda_arquivos`)[0].n, 1);
+  assert.match((await msg("cancelar")).resposta, /Descartado: _Ver imagem anexada_/);
+  assert.equal((await sql`SELECT count(*)::int AS n FROM demanda_arquivos`)[0].n, 0);
+});
+
+test("OpenRouter: imagem vai no formato image_url e áudio pela rota de transcrição", async () => {
+  const fetchOriginal = globalThis.fetch;
+  const pedidos = [];
+  globalThis.fetch = async (url, init) => {
+    pedidos.push({ url, corpo: JSON.parse(init.body) });
+    if (String(url).endsWith("/audio/transcriptions")) return new Response(JSON.stringify({ text: "bug no login" }));
+    const args = { acao: "nova", titulo: "Corrigir login", tipo: "bug", objetivo_id: 1, peso: 1, prazo: "", descricao: "x" };
+    return new Response(JSON.stringify({ choices: [{ message: { tool_calls: [{ function: { arguments: JSON.stringify(args) } }] } }] }));
+  };
+  dm.usarLeitor(null);
+  process.env.OPENROUTER_API_KEY = "chave-teste";
+  try {
+    assert.equal(dm.transcricaoConfigurada(), "openrouter");
+    await msg("olha isso", imagem("olha isso"));
+    const conteudo = pedidos[0].corpo.messages[0].content;
+    assert.equal(conteudo[0].type, "image_url");
+    assert.match(conteudo[0].image_url.url, /^data:image\/jpeg;base64,\/9j\//);
+    assert.match(conteudo[1].text, /veio com imagem/);
+
+    const r = await msg("", audio);
+    const tr = pedidos[1];
+    assert.equal(tr.url, "https://openrouter.ai/api/v1/audio/transcriptions");
+    assert.equal(tr.corpo.model, "openai/whisper-1");
+    assert.equal(tr.corpo.input_audio.format, "ogg");
+    assert.equal(tr.corpo.language, "pt");
+    assert.match(pedidos[2].corpo.messages[0].content, /transcrição automática de um áudio/);
+    assert.match(r.resposta, /Ouvi:_ "bug no login"/);
+  } finally {
+    globalThis.fetch = fetchOriginal;
+    delete process.env.OPENROUTER_API_KEY;
+  }
+});
+
+test("formato do áudio pelo tipo", () => {
+  assert.equal(dm.formatoAudio("audio/ogg; codecs=opus"), "ogg");
+  assert.equal(dm.formatoAudio("audio/mp4"), "m4a");
+  assert.equal(dm.formatoAudio("audio/mpeg"), "mp3");
 });

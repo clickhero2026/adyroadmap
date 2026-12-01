@@ -79,6 +79,18 @@ export function somarDias(d: string, n: number) {
   return x.toISOString().slice(0, 10);
 }
 
+/** Data de n dias úteis depois (seg a sex), em AAAA-MM-DD. */
+export function diasUteisDepois(d: string, n: number) {
+  let atual = d;
+  let faltam = n;
+  while (faltam > 0) {
+    atual = somarDias(atual, 1);
+    const dia = new Date(`${atual}T12:00:00Z`).getUTCDay();
+    if (dia !== 0 && dia !== 6) faltam--;
+  }
+  return atual;
+}
+
 /** Data de n dias úteis antes (seg a sex), em AAAA-MM-DD. */
 export function diasUteisAtras(d: string, n: number) {
   let atual = d;
