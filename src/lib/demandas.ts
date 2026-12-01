@@ -2,6 +2,7 @@
 // o robô responde com a tarefa montada e só cria no quadro depois de um "ok".
 // O worker (scripts/whatsapp.mjs) só repassa as mensagens do grupo; toda a conversa é decidida aqui.
 // Áudio vira texto (transcrição) e imagem vai junto para a IA ler; a imagem é anexada à tarefa no "ok".
+// O robô não responde a cada mensagem: guarda tudo e, 7 minutos depois da primeira, junta numa proposta só.
 import { db } from "./db";
 import { anexarNaTarefa, criarTarefa, enviarParaAgentes, ErroValidacao, registrarEvento, type ArquivoEnviado } from "./dados";
 import { dataBR, diasUteisDepois, hojeSP } from "./rotulos";
@@ -26,6 +27,7 @@ export type MensagemRecebida = {
   numero: string; // só dígitos
   deMim: boolean; // mandada pelo próprio número conectado
   citadaId?: string | null; // id da mensagem respondida (citada), se houver
+  mensagemId?: string | null; // id desta mensagem no WhatsApp (para a resposta citar)
   midia?: "audio" | "imagem" | "outra" | null; // mídia que veio sem o arquivo (não deu para baixar) ou que não é lida (vídeo, figurinha…)
   arquivo?: ArquivoMidia | null; // áudio ou imagem baixados pelo worker
 };
@@ -34,7 +36,13 @@ export type MensagemRecebida = {
 export type ArquivoMidia = { tipo: "audio" | "imagem"; mime: string; base64: string };
 export type Imagem = { mime: string; base64: string };
 
-export type Resposta = { resposta: string | null; demandaId?: number };
+export type Resposta = {
+  resposta: string | null;
+  demandaId?: number;
+  guardada?: boolean; // mensagem guardada para juntar com as próximas (sem resposta agora)
+  reagir?: string; // emoji para reagir na mensagem (avisa que o robô viu, sem escrever no grupo)
+  citar?: string | null; // id da mensagem do grupo a citar na resposta
+};
 
 type ObjetivoResumo = { id: number; nome: string; area_nome: string; tipo: string };
 
@@ -47,6 +55,17 @@ const LIMITE_AUDIO_MB = 20;
 const LIMITE_IMAGEM_MB = 5; // limite da IA para ler uma imagem
 const TIPOS_IMAGEM = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 export const PREFIXO = "🤖";
+
+/**
+ * Espera antes de montar a proposta, em segundos: 7 minutos depois da primeira mensagem; se ainda estão chegando
+ * mensagens, espera 1 minuto sem nada novo, até no máximo 12 minutos. Leitura da IA que falha é tentada de novo até 30 minutos.
+ */
+const ESPERA_PADRAO = { primeira: 7 * 60, silencio: 60, maximo: 12 * 60, desiste: 30 * 60 };
+let espera = { ...ESPERA_PADRAO };
+/** Para os testes: troca os tempos de espera (sem argumento, volta ao padrão). */
+export function usarEspera(e?: Partial<typeof ESPERA_PADRAO>) {
+  espera = { ...ESPERA_PADRAO, ...e };
+}
 
 // ---------- configuração ----------
 
@@ -172,12 +191,15 @@ function promptIA(e: EntradaIA) {
       "Se a nova mensagem corrige ou complementa esse pedido, devolva acao=ajuste com a proposta inteira já corrigida. Se for outro pedido, acao=nova.",
     );
   }
+  partes.push(
+    "A nova mensagem junta tudo o que a pessoa mandou em sequência (texto, áudios e prints, na ordem). Trate como um pedido só e escreva a tarefa completa, juntando os detalhes de todas as partes.",
+  );
   if (e.deAudio) {
-    partes.push("A nova mensagem é a transcrição automática de um áudio: pode ter fala solta e palavras trocadas. Entenda a intenção e escreva a tarefa limpa.");
+    partes.push("A nova mensagem tem transcrição automática de um áudio: pode ter fala solta e palavras trocadas. Entenda a intenção e escreva a tarefa limpa.");
   }
   if (e.imagens?.length) {
     partes.push(
-      "A nova mensagem veio com imagem (normalmente um print da tela do ady ou uma foto do problema). Olhe a imagem para entender o pedido e diga na descrição o que ela mostra de importante (qual tela, mensagem de erro, o que está errado). A imagem será anexada à tarefa.",
+      `A nova mensagem veio com imagem${e.imagens.length > 1 ? ` (${e.imagens.length} imagens)` : ""} (normalmente um print da tela do ady ou uma foto do problema). Olhe a imagem para entender o pedido e diga na descrição o que ela mostra de importante (qual tela, mensagem de erro, o que está errado). A imagem será anexada à tarefa.`,
     );
   }
   partes.push(`Nova mensagem:\n${texto || "(sem texto, só a imagem)"}`);
@@ -376,6 +398,7 @@ function comando(texto: string) {
 const CONFIRMA = new Set(["ok", "okay", "sim", "pode", "pode criar", "cria", "criar", "confirmo", "confirma", "manda", "beleza", "blz", "isso", "👍", "ok pode criar"]);
 const CANCELA = new Set(["cancelar", "cancela", "cancelado", "nao", "esquece", "descarta", "descartar", "apaga"]);
 const AJUDA = new Set(["ajuda", "help", "como funciona", "menu", "pendentes"]);
+const PRONTO = new Set(["pronto", "pode montar", "monta", "monte", "so isso", "e isso", "terminei", "fim"]);
 
 function linkTarefa(id: number) {
   const base = (process.env.APP_URL || "https://roadmap.useady.com.br").replace(/\/$/, "");
@@ -387,9 +410,9 @@ export function prazoDa(p: Proposta) {
   return p.prazo || diasUteisDepois(hojeSP(), PRAZO_PADRAO[p.peso] ?? 5);
 }
 
-export function textoProposta(p: Proposta, objetivo: ObjetivoResumo | undefined, ajuste: boolean, ouvido?: string) {
+export function textoProposta(p: Proposta, objetivo: ObjetivoResumo | undefined, ajuste: boolean, ouvido?: string, mensagens = 1) {
   return [
-    `${PREFIXO} *${ajuste ? "Tarefa ajustada" : "Nova tarefa"}*`,
+    `${PREFIXO} *${ajuste ? "Tarefa ajustada" : "Nova tarefa"}*${mensagens > 1 ? ` (juntei ${mensagens} mensagens)` : ""}`,
     ...(ouvido ? [`🎤 _Ouvi:_ "${ouvido.length > 400 ? `${ouvido.slice(0, 397)}…` : ouvido}"`] : []),
     "",
     `*${p.titulo}*`,
@@ -406,8 +429,8 @@ export function textoProposta(p: Proposta, objetivo: ObjetivoResumo | undefined,
 const TEXTO_AJUDA = [
   `${PREFIXO} *Como mandar uma demanda*`,
   "",
-  "1. Mande o pedido do seu jeito: texto, áudio ou print (função nova, bug ou ajuste).",
-  "2. Eu respondo com a tarefa montada.",
+  "1. Mande o pedido do seu jeito: texto, áudio ou print (função nova, bug ou ajuste), em quantas mensagens precisar.",
+  "2. Eu marco 👀 na primeira, espero 7 minutos para juntar tudo e respondo com a tarefa montada. Com pressa, mande *pronto*.",
   "3. Responda *ok* para criar e mandar para o time de agentes, *cancelar* para descartar, ou escreva o que mudar (ex.: \"é na área de Agenda\", \"é grande\", \"prazo sexta\").",
   "",
   "Com mais de um pedido esperando, responda citando a minha mensagem do pedido certo.",
@@ -508,9 +531,29 @@ export async function receberMensagem(m: MensagemRecebida): Promise<Resposta> {
   // Comandos (ok, cancelar, ajuda) valem por texto ou falados no áudio; imagem é sempre conteúdo do pedido.
   const cmd = imagem ? "" : comando(texto);
   if (AJUDA.has(cmd)) return { resposta: TEXTO_AJUDA };
-  const { demanda, citada } = await demandaAlvo(m.citadaId);
+  const guardadas = await mensagensGuardadas(m.grupoId);
+
+  if (PRONTO.has(cmd)) {
+    if (!guardadas.length) return { resposta: `${PREFIXO} Não tem mensagem esperando para eu juntar. Mande o pedido que eu monto a tarefa.` };
+    const r = await montar(guardadas, m.citadaId);
+    return "falha" in r ? { resposta: r.falha } : r;
+  }
 
   if (CONFIRMA.has(cmd) || CANCELA.has(cmd)) {
+    if (guardadas.length) {
+      if (CANCELA.has(cmd)) {
+        await apagarGuardadas(guardadas);
+        const n = guardadas.length;
+        return { resposta: `${PREFIXO} Descartei ${n === 1 ? "a mensagem que eu ia juntar" : `as ${n} mensagens que eu ia juntar`}. Nenhuma tarefa foi mexida.` };
+      }
+      // "ok" com mensagens ainda guardadas: junta agora. Se elas só ajustam o pedido em aberto, já cria com o ajuste.
+      const r = await montar(guardadas, m.citadaId);
+      if ("falha" in r) return { resposta: r.falha };
+      if (!r.ajuste || !r.temObjetivo) return r;
+      const [d] = await db()<Demanda[]>`SELECT * FROM demandas WHERE id = ${r.demandaId}`;
+      return criar(d, m.autor);
+    }
+    const { demanda } = await demandaAlvo(m.citadaId);
     if (!demanda) return { resposta: `${PREFIXO} Não tem pedido esperando confirmação. Mande o pedido que eu monto a tarefa.` };
     if (demanda.status === "criada") return { resposta: `${PREFIXO} Essa já virou tarefa: ${linkTarefa(demanda.tarefa_id ?? 0)}` };
     if (demanda.status === "cancelada") return { resposta: `${PREFIXO} Esse pedido já tinha sido descartado.` };
@@ -522,12 +565,55 @@ export async function receberMensagem(m: MensagemRecebida): Promise<Resposta> {
     return criar(demanda, m.autor);
   }
 
-  // Texto livre (ou áudio, ou imagem): ajuste do pedido em aberto ou pedido novo.
+  // Texto livre (ou áudio, ou imagem): guarda e responde depois, juntando com o que mais chegar.
+  if (!leitor()) return { resposta: `${PREFIXO} A IA não está configurada no painel, então ainda não consigo ler pedidos.` };
+  const sql = db();
+  await sql`INSERT INTO demanda_mensagens (grupo_id, autor, texto, ouvido, imagem_tipo, imagem, citada_id, msg_id)
+    VALUES (${m.grupoId}, ${m.autor}, ${texto}, ${ouvido ?? null}, ${imagem?.mime ?? null},
+      ${imagem ? Buffer.from(imagem.base64, "base64") : null}, ${m.citadaId ?? null}, ${m.mensagemId ?? null})`;
+  return { resposta: null, guardada: true, ...(guardadas.length ? {} : { reagir: "👀" }) };
+}
+
+type Guardada = {
+  id: number;
+  autor: string;
+  texto: string;
+  ouvido: string | null;
+  imagem_tipo: string | null;
+  imagem: Buffer | null;
+  citada_id: string | null;
+  msg_id: string | null;
+};
+
+async function mensagensGuardadas(grupoId: string) {
+  return db()<Guardada[]>`SELECT id, autor, texto, ouvido, imagem_tipo, imagem, citada_id, msg_id
+    FROM demanda_mensagens WHERE grupo_id = ${grupoId} ORDER BY id`;
+}
+
+async function apagarGuardadas(lote: Guardada[]) {
+  await db()`DELETE FROM demanda_mensagens WHERE id IN ${db()(lote.map((g) => g.id))}`;
+}
+
+type Montada = { resposta: string; demandaId: number; ajuste: boolean; temObjetivo: boolean; citar: string | null };
+
+/** Junta as mensagens guardadas numa leitura só da IA: vira pedido novo ou ajuste do pedido em aberto. */
+async function montar(lote: Guardada[], citadaDoComando?: string | null): Promise<Montada | { falha: string }> {
   const l = leitor();
-  if (!l) return { resposta: `${PREFIXO} A IA não está configurada no painel, então ainda não consigo ler pedidos.` };
+  if (!l) return { falha: `${PREFIXO} A IA não está configurada no painel, então ainda não consigo ler pedidos.` };
+  const citadaId = [...lote].reverse().find((g) => g.citada_id)?.citada_id ?? citadaDoComando ?? null;
+  const { demanda, citada } = await demandaAlvo(citadaId);
   const objetivos = await objetivosAtivos();
   const aberta = demanda && demanda.status === "pendente" ? demanda : null;
   const emAberto = aberta ? { pedido: aberta.pedido, proposta: aberta.proposta } : null;
+  const umAutor = new Set(lote.map((g) => g.autor)).size === 1;
+  const texto = lote
+    .filter((g) => g.texto)
+    .map((g) => (umAutor ? g.texto : `${g.autor}: ${g.texto}`))
+    .join("\n");
+  // A IA lê no máximo 5 imagens por vez (as últimas); todas são anexadas à tarefa.
+  const comImagem = lote.filter((g) => g.imagem && g.imagem_tipo);
+  const imagens = comImagem.slice(-5).map((g) => ({ mime: g.imagem_tipo!, base64: g.imagem!.toString("base64") }));
+  const ouvidos = lote.map((g) => g.ouvido).filter((o): o is string => !!o);
   // Na leitura por regras não dá para saber se texto solto é ajuste: só vale como ajuste quando cita o pedido.
   let saida: SaidaIA;
   try {
@@ -535,37 +621,78 @@ export async function receberMensagem(m: MensagemRecebida): Promise<Resposta> {
       texto,
       objetivos,
       aberta: l === leitorSimples && !citada ? null : emAberto,
-      ...(imagem ? { imagens: [imagem] } : {}),
-      ...(ouvido ? { deAudio: true } : {}),
+      ...(imagens.length ? { imagens } : {}),
+      ...(ouvidos.length ? { deAudio: true } : {}),
     });
   } catch (e) {
     console.error("[demandas] falha ao ler o pedido com a IA:", (e as Error).message);
-    return { resposta: `${PREFIXO} Não consegui ler o pedido agora (a IA não respondeu). Mande de novo em alguns minutos.` };
+    return { falha: `${PREFIXO} Não consegui ler o pedido agora (a IA não respondeu). Mande de novo em alguns minutos.` };
   }
   // Mensagem citando o pedido é sempre ajuste dele.
   const ajuste = !!aberta && (citada || saida.acao === "ajuste");
   const proposta = arrumar(saida, ajuste ? aberta!.proposta : null, texto || "Ver imagem anexada", objetivos);
   const objetivo = objetivos.find((o) => o.id === proposta.objetivo_id);
-  const origem = ouvido ? " (áudio)" : imagem ? " (imagem)" : "";
-  const linha = `${m.autor}${origem}: ${texto || "[imagem sem texto]"}`;
+  const linhas = lote
+    .map((g) => `${g.autor}${g.ouvido ? " (áudio)" : g.imagem ? " (imagem)" : ""}: ${g.texto || "[imagem sem texto]"}`)
+    .join("\n");
   const sql = db();
   let id: number;
   if (ajuste) {
     id = aberta!.id;
-    await sql`UPDATE demandas SET proposta = ${sql.json(proposta)}, pedido = ${`${aberta!.pedido}\n\n${linha}`},
+    await sql`UPDATE demandas SET proposta = ${sql.json(proposta)}, pedido = ${`${aberta!.pedido}\n\n${linhas}`},
       atualizada_em = now(), msg_id = NULL WHERE id = ${id}`;
   } else {
     [{ id }] = await sql<{ id: number }[]>`
-      INSERT INTO demandas (autor, pedido, proposta) VALUES (${m.autor}, ${linha}, ${sql.json(proposta)})
+      INSERT INTO demandas (autor, pedido, proposta) VALUES (${lote[0].autor}, ${linhas}, ${sql.json(proposta)})
       RETURNING id`;
   }
-  if (imagem) {
-    const ext = imagem.mime.split("/")[1].replace("jpeg", "jpg");
+  if (comImagem.length) {
     const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM demanda_arquivos WHERE demanda_id = ${id}`;
-    await sql`INSERT INTO demanda_arquivos (demanda_id, nome, tipo, dados)
-      VALUES (${id}, ${`whatsapp-${id}-${n + 1}.${ext}`}, ${imagem.mime}, ${Buffer.from(imagem.base64, "base64")})`;
+    let i = n;
+    for (const g of comImagem) {
+      const ext = g.imagem_tipo!.split("/")[1].replace("jpeg", "jpg");
+      await sql`INSERT INTO demanda_arquivos (demanda_id, nome, tipo, dados)
+        VALUES (${id}, ${`whatsapp-${id}-${++i}.${ext}`}, ${g.imagem_tipo}, ${g.imagem})`;
+    }
   }
-  return { resposta: textoProposta(proposta, objetivo, ajuste, ouvido), demandaId: id };
+  await apagarGuardadas(lote);
+  const ouvido = ouvidos.join(" … ");
+  return {
+    resposta: textoProposta(proposta, objetivo, ajuste, ouvido || undefined, lote.length),
+    demandaId: id,
+    ajuste,
+    temObjetivo: !!objetivo,
+    citar: [...lote].reverse().find((g) => g.msg_id)?.msg_id ?? null,
+  };
+}
+
+/**
+ * Chamado pelo worker a cada 30 segundos: quando as mensagens guardadas já esperaram o bastante,
+ * junta tudo e devolve uma resposta só para o grupo.
+ */
+export async function processarGuardadas(): Promise<Resposta> {
+  const cfg = await configDemandas();
+  const sql = db();
+  if (!cfg.ativo || !cfg.grupo_id) {
+    await sql`DELETE FROM demanda_mensagens`;
+    return { resposta: null };
+  }
+  await sql`DELETE FROM demanda_mensagens WHERE grupo_id <> ${cfg.grupo_id}`;
+  const [t] = await sql<{ pronto: boolean | null; desiste: boolean | null }[]>`
+    SELECT (min(recebida_em) <= now() - make_interval(secs => ${espera.primeira})
+             AND max(recebida_em) <= now() - make_interval(secs => ${espera.silencio}))
+           OR min(recebida_em) <= now() - make_interval(secs => ${espera.maximo}) AS pronto,
+           min(recebida_em) <= now() - make_interval(secs => ${espera.desiste}) AS desiste
+    FROM demanda_mensagens WHERE grupo_id = ${cfg.grupo_id}`;
+  if (!t?.pronto) return { resposta: null };
+  const lote = await mensagensGuardadas(cfg.grupo_id);
+  if (!lote.length) return { resposta: null };
+  const r = await montar(lote);
+  if (!("falha" in r)) return { resposta: r.resposta, demandaId: r.demandaId, citar: r.citar };
+  // IA fora do ar: tenta de novo na próxima rodada; depois de muito tempo, avisa uma vez e descarta.
+  if (!t.desiste) return { resposta: null };
+  await apagarGuardadas(lote);
+  return { resposta: r.falha, citar: lote.at(-1)?.msg_id ?? null };
 }
 
 /** Imagens guardadas do pedido, no formato que o histórico da tarefa aceita como anexo. */

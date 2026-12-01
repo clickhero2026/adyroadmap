@@ -218,6 +218,21 @@ export const demandaArquivos = pgTable("demanda_arquivos", {
   criadoEm: timestamp("criado_em", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Mensagens do grupo de demandas guardadas por alguns minutos, para juntar o pedido inteiro (texto, áudios e prints)
+// numa proposta só, em vez de responder a cada mensagem.
+export const demandaMensagens = pgTable("demanda_mensagens", {
+  id: serial("id").primaryKey(),
+  recebidaEm: timestamp("recebida_em", { withTimezone: true }).notNull().defaultNow(),
+  grupoId: text("grupo_id").notNull(),
+  autor: text("autor").notNull(),
+  texto: text("texto").notNull().default(""), // texto, legenda ou transcrição do áudio
+  ouvido: text("ouvido"), // transcrição, quando veio de áudio
+  imagemTipo: text("imagem_tipo"),
+  imagem: bytea("imagem"),
+  citadaId: text("citada_id"), // mensagem do robô respondida (citada), se houver
+  msgId: text("msg_id"), // id da mensagem no WhatsApp (para responder citando)
+});
+
 // Mensagens do grupo de demandas já tratadas (evita tratar duas vezes quando o WhatsApp reenvia).
 export const whatsappRecebidas = pgTable("whatsapp_recebidas", {
   msgId: text("msg_id").primaryKey(),

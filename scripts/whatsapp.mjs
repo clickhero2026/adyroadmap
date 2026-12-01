@@ -280,6 +280,7 @@ async function talvezEnviar() {
 let fila = Promise.resolve(); // uma mensagem por vez, para o "ok" não passar na frente do pedido
 const enviadasPeloRobo = new Set();
 const respostasRecentes = [];
+const recentesDoGrupo = new Map(); // id → mensagem, para a resposta juntada citar a última mensagem do pedido
 let cfgDemandas = { grupo: null, lidoEm: 0 };
 
 async function grupoDemandas() {
@@ -362,6 +363,9 @@ async function tratarMensagem(s, m) {
   const [nova] = await sql`INSERT INTO whatsapp_recebidas (msg_id) VALUES (${m.key.id}) ON CONFLICT DO NOTHING RETURNING msg_id`;
   if (!nova) return;
 
+  recentesDoGrupo.set(m.key.id, m);
+  if (recentesDoGrupo.size > 200) recentesDoGrupo.delete(recentesDoGrupo.keys().next().value);
+
   const numero = await numeroDoAutor(s, m);
   const arquivo = c.baixar ? await baixarMidia(s, m, c.baixar) : null;
   const r = await fetch(`http://127.0.0.1:${PORTA_APP}/api/interno/demanda`, {
@@ -371,6 +375,7 @@ async function tratarMensagem(s, m) {
       grupoId: jid,
       texto: c.texto,
       citadaId: c.citadaId,
+      mensagemId: m.key.id,
       midia: c.midia,
       arquivo,
       autor: m.pushName || numero,
@@ -380,16 +385,38 @@ async function tratarMensagem(s, m) {
     signal: AbortSignal.timeout(180000), // transcrição + leitura pela IA
   });
   if (!r.ok) throw new Error(`app respondeu ${r.status} à demanda`);
-  const { resposta, demandaId } = await r.json();
-  if (!resposta || sock !== s) return;
+  const { resposta, demandaId, reagir } = await r.json();
+  if (sock !== s) return;
+  // Pedido guardado para juntar com as próximas mensagens: só uma reação na primeira, sem escrever no grupo.
+  if (reagir) await s.sendMessage(jid, { react: { text: reagir, key: m.key } }).catch((e) => log("não consegui reagir:", e.message));
+  if (resposta) await responder(s, jid, resposta, demandaId, m);
+}
 
+/** A cada 30 s o app vê se as mensagens guardadas já esperaram o bastante e devolve a proposta juntada. */
+async function processarGuardadas() {
+  const s = sock;
+  if (!s || !s.user) return;
+  const grupo = await grupoDemandas();
+  if (!grupo) return;
+  const r = await fetch(`http://127.0.0.1:${PORTA_APP}/api/interno/demanda`, {
+    method: "POST",
+    headers: { "x-interno": TOKEN, "content-type": "application/json" },
+    body: JSON.stringify({ processar: true }),
+    signal: AbortSignal.timeout(180000), // leitura pela IA
+  });
+  if (!r.ok) throw new Error(`app respondeu ${r.status} ao juntar as mensagens`);
+  const { resposta, demandaId, citar } = await r.json();
+  if (resposta && sock === s) await responder(s, grupo, resposta, demandaId, citar ? recentesDoGrupo.get(citar) : null);
+}
+
+async function responder(s, jid, resposta, demandaId, citada) {
   // Freio de segurança: no máximo 30 respostas a cada 10 minutos.
   const agora = Date.now();
   while (respostasRecentes.length && respostasRecentes[0] < agora - 600000) respostasRecentes.shift();
   if (respostasRecentes.length >= 30) return log("muitas respostas seguidas no grupo de demandas; segurando");
   respostasRecentes.push(agora);
 
-  const enviada = await s.sendMessage(jid, { text: resposta }, { quoted: m });
+  const enviada = await s.sendMessage(jid, { text: resposta }, citada ? { quoted: citada } : {});
   if (enviada?.key?.id) {
     enviadasPeloRobo.add(enviada.key.id);
     if (enviadasPeloRobo.size > 500) enviadasPeloRobo.delete(enviadasPeloRobo.values().next().value);
@@ -442,5 +469,9 @@ if (sessaoSalva(await ler("creds"))) {
   await marcar({ status: "desconectado", qr: null });
 }
 setInterval(() => talvezEnviar().catch((e) => log("erro no agendador", e.message)), 5 * 60 * 1000);
+// Na mesma fila das mensagens, para não juntar o pedido enquanto uma mensagem dele ainda está sendo lida.
+setInterval(() => {
+  fila = fila.then(processarGuardadas).catch((e) => log("erro ao juntar mensagens do grupo:", e.message));
+}, 30 * 1000);
 setInterval(() => sql`DELETE FROM whatsapp_recebidas WHERE recebida_em < now() - interval '7 days'`.catch(() => {}), 6 * 3600 * 1000);
 setTimeout(() => talvezEnviar().catch(() => {}), 60 * 1000);
