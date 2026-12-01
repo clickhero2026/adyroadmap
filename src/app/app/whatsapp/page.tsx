@@ -2,7 +2,7 @@
 import { AbasConfiguracoes } from "@/components/Nav";
 import { exigirAdmin } from "@/lib/auth";
 import { listarObjetivos, resumoRoadmap } from "@/lib/dados";
-import { configDemandas, NOME_TIPO, ultimasDemandas } from "@/lib/demandas";
+import { configDemandas, iaConfigurada, NOME_TIPO, ultimasDemandas } from "@/lib/demandas";
 import { textoWhatsApp } from "@/lib/resumo";
 import { dataBR, hojeSP, somarDias } from "@/lib/rotulos";
 import { desdeProximo, estadoWhatsApp, proximoEnvio, ultimosEnvios } from "@/lib/whatsapp";
@@ -37,7 +37,7 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
     ultimasDemandas(),
     listarObjetivos(),
   ]);
-  const temIA = !!process.env.ANTHROPIC_API_KEY;
+  const temIA = !!iaConfigurada();
   const previa = textoWhatsApp(await resumoRoadmap(desde), hoje);
   const st = NOME_STATUS[e.status] ?? NOME_STATUS.desconectado;
 
@@ -174,7 +174,7 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
           {!temIA && (
             <div className="erro" style={{ marginBottom: 12 }}>
               Sem a chave da IA, a tarefa usa o começo do texto como título e cai no objetivo de reserva. Para o robô entender
-              o pedido, coloque ANTHROPIC_API_KEY nas variáveis do roadmap-web no Easypanel.
+              o pedido, coloque OPENROUTER_API_KEY nas variáveis do roadmap-web no Easypanel.
             </div>
           )}
           <form action={acaoDemandasSalvar} className="form" style={{ padding: 0, border: 0 }}>
