@@ -1,5 +1,6 @@
 // Testes da conversa de demandas pelo WhatsApp (src/lib/demandas.ts): quem pode mandar, proposta, ajuste, ok e cancelar,
-// áudio (transcrição), imagem (vai para a IA e vira anexo) e envio automático para o time de agentes.
+// áudio (transcrição), imagem (vai para a IA e vira anexo), envio automático para o time de agentes e a espera
+// de 7 minutos que junta várias mensagens numa proposta só.
 // Precisa de um Postgres vazio em TEST_DATABASE_URL; o banco é recriado do zero. A IA é trocada por funções conhecidas.
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
@@ -44,11 +45,24 @@ after(async () => {
 beforeEach(async () => {
   dm.usarLeitor(dm.leitorSimples);
   dm.usarTranscritor(null);
+  // Nos testes antigos cada mensagem é juntada na hora (sem espera); os testes da espera ligam os tempos de verdade.
+  dm.usarEspera(SEM_ESPERA);
   await sql`DELETE FROM demandas`;
+  await sql`DELETE FROM demanda_mensagens`;
   await dm.salvarConfigDemandas({ grupo_id: GRUPO, ativo: true, numeros: "+55 (11) 98888-7777" });
 });
 
-const msg = (texto, extra = {}) => dm.receberMensagem({ grupoId: GRUPO, texto, autor: "Rafael", numero: "5511999990000", deMim: true, ...extra });
+const SEM_ESPERA = { primeira: 0, silencio: 0, maximo: 0, desiste: 0 };
+const receber = (texto, extra = {}) =>
+  dm.receberMensagem({ grupoId: GRUPO, texto, autor: "Rafael", numero: "5511999990000", deMim: true, ...extra });
+/** Manda a mensagem e, se ela foi guardada, já roda a rodada que junta (sem espera nestes testes). */
+const msg = async (texto, extra = {}) => {
+  const r = await receber(texto, extra);
+  return r.guardada ? dm.processarGuardadas() : r;
+};
+/** Faz as mensagens guardadas parecerem mais antigas (em minutos). */
+const envelhecer = (min, quais = sql`true`) =>
+  sql`UPDATE demanda_mensagens SET recebida_em = recebida_em - make_interval(mins => ${min}) WHERE ${quais}`;
 const pendentes = async () => (await sql`SELECT count(*)::int AS n FROM demandas WHERE status = 'pendente'`)[0].n;
 
 test("configuração: exige grupo para ligar; números viram só dígitos", async () => {
@@ -366,4 +380,106 @@ test("formato do áudio pelo tipo", () => {
   assert.equal(dm.formatoAudio("audio/ogg; codecs=opus"), "ogg");
   assert.equal(dm.formatoAudio("audio/mp4"), "m4a");
   assert.equal(dm.formatoAudio("audio/mpeg"), "mp3");
+});
+
+test("espera: guarda as mensagens e junta tudo numa proposta só depois de 7 minutos", async () => {
+  dm.usarEspera();
+  dm.usarTranscritor(async () => "e quando clica em publicar aparece erro");
+  const chamadas = [];
+  dm.usarLeitor(async (e) => {
+    chamadas.push(e);
+    return { acao: "nova", titulo: "Corrigir erro ao publicar post", tipo: "bug", objetivo_id: 1, peso: 2, descricao: "Tudo junto." };
+  });
+  const a = await receber("o calendário está com problema", { mensagemId: "W1" });
+  assert.equal(a.resposta, null);
+  assert.equal(a.guardada, true);
+  assert.equal(a.reagir, "👀", "só a primeira ganha reação");
+  const b = await receber("", { ...audio, mensagemId: "W2", autor: "Jean" });
+  assert.equal(b.resposta, null);
+  assert.equal(b.reagir, undefined);
+  await receber("", { ...imagem(), mensagemId: "W3" });
+  assert.equal(chamadas.length, 0, "a IA ainda não leu nada");
+
+  assert.equal((await dm.processarGuardadas()).resposta, null, "antes de 7 minutos não responde");
+  await envelhecer(6);
+  assert.equal((await dm.processarGuardadas()).resposta, null, "6 minutos ainda não");
+  await envelhecer(2);
+  const r = await dm.processarGuardadas();
+  assert.equal(chamadas.length, 1, "uma leitura só para as três mensagens");
+  assert.match(chamadas[0].texto, /Rafael: o calendário está com problema\nJean: e quando clica em publicar aparece erro/);
+  assert.equal(chamadas[0].imagens.length, 1);
+  assert.equal(chamadas[0].deAudio, true);
+  assert.match(r.resposta, /Nova tarefa\* \(juntei 3 mensagens\)/);
+  assert.match(r.resposta, /🎤 _Ouvi:_ "e quando clica/);
+  assert.equal(r.citar, "W3", "responde citando a última mensagem do pedido");
+  const [dem] = await sql`SELECT pedido FROM demandas WHERE id = ${r.demandaId}`;
+  assert.equal(dem.pedido, "Rafael: o calendário está com problema\nJean (áudio): e quando clica em publicar aparece erro\nRafael (imagem): [imagem sem texto]");
+  assert.equal((await sql`SELECT count(*)::int AS n FROM demanda_arquivos WHERE demanda_id = ${r.demandaId}`)[0].n, 1);
+  assert.equal((await sql`SELECT count(*)::int AS n FROM demanda_mensagens`)[0].n, 0);
+  assert.equal((await dm.processarGuardadas()).resposta, null, "nada mais para juntar");
+});
+
+test("espera: com mensagens chegando, espera 1 minuto de silêncio (até 12 minutos)", async () => {
+  dm.usarEspera();
+  dm.usarLeitor(async (e) => ({ ...(await dm.leitorSimples(e)), objetivo_id: 1 }));
+  await receber("bug no calendário");
+  await envelhecer(8);
+  await receber("mais um detalhe");
+  assert.equal((await dm.processarGuardadas()).resposta, null, "última mensagem acabou de chegar");
+  await envelhecer(2, sql`texto = 'mais um detalhe'`);
+  assert.match((await dm.processarGuardadas()).resposta, /juntei 2 mensagens/);
+
+  await receber("outro bug");
+  await envelhecer(13);
+  await receber("ainda falando");
+  assert.match((await dm.processarGuardadas()).resposta, /juntei 2 mensagens/, "passou de 12 minutos: responde mesmo assim");
+});
+
+test("espera: pronto junta na hora; ok com ajuste guardado já cria; cancelar descarta só o guardado", async () => {
+  dm.usarEspera();
+  dm.usarLeitor(async (e) => {
+    if (e.aberta) return { ...e.aberta.proposta, acao: "ajuste", peso: 3 };
+    return { acao: "nova", titulo: "Corrigir calendário", tipo: "bug", objetivo_id: 1, peso: 1, descricao: "x" };
+  });
+  assert.match((await receber("pronto")).resposta, /Não tem mensagem esperando/);
+  await receber("o calendário não salva");
+  const p = await receber("pronto");
+  assert.match(p.resposta, /\*Corrigir calendário\*/);
+  assert.ok(p.demandaId);
+
+  // Ajuste guardado + ok: cria já com o ajuste, sem mais uma proposta no grupo.
+  await receber("na verdade é grande");
+  const ok = await receber("ok");
+  assert.match(ok.resposta, /✅ Criada no quadro: \*Corrigir calendário\*/);
+  const [dem] = await sql`SELECT tarefa_id, pedido FROM demandas WHERE id = ${p.demandaId}`;
+  assert.match(dem.pedido, /na verdade é grande/);
+  assert.equal((await d.buscarTarefa(dem.tarefa_id)).peso, 3);
+
+  await receber("outro pedido qualquer");
+  await receber("e mais isso");
+  assert.match((await receber("cancelar")).resposta, /Descartei as 2 mensagens/);
+  assert.equal((await sql`SELECT count(*)::int AS n FROM demanda_mensagens`)[0].n, 0);
+  assert.equal(await pendentes(), 0);
+});
+
+test("espera: IA fora do ar tenta de novo e só desiste depois de 30 minutos", async () => {
+  dm.usarEspera();
+  dm.usarLeitor(async () => {
+    throw new Error("timeout");
+  });
+  const original = console.error;
+  console.error = () => {};
+  try {
+    await receber("bug no login", { mensagemId: "W9" });
+    await envelhecer(8);
+    assert.equal((await dm.processarGuardadas()).resposta, null, "fica guardado para tentar de novo");
+    assert.equal((await sql`SELECT count(*)::int AS n FROM demanda_mensagens`)[0].n, 1);
+    await envelhecer(25);
+    const r = await dm.processarGuardadas();
+    assert.match(r.resposta, /não respondeu/);
+    assert.equal(r.citar, "W9");
+    assert.equal((await sql`SELECT count(*)::int AS n FROM demanda_mensagens`)[0].n, 0);
+  } finally {
+    console.error = original;
+  }
 });
