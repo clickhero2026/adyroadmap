@@ -2,6 +2,7 @@
 // Quando a tarefa espera o Rafael, a decisão (aprovar, pedir ajuste, responder) fica no fim do histórico,
 // depois do que ele precisa ler.
 import type { Evento, Tarefa } from "@/lib/dados";
+import { TextoFormatado } from "@/components/TextoFormatado";
 import { ETAPAS_AGENTE, NOMES_AGENTES, dataHoraBR } from "@/lib/rotulos";
 import {
   acaoAprovarSpec,
@@ -140,7 +141,7 @@ export function AgentesTarefa({ t, eventos, voltar }: { t: Tarefa; eventos: Even
                   <div className="small muted">
                     <strong>{nomeAutor(e.autor)}</strong> {TIPO_EVENTO[e.tipo] ?? e.tipo} · {dataHoraBR(e.criado_em)}
                   </div>
-                  <div className="texto-evento">{e.texto}</div>
+                  <TextoFormatado texto={e.texto} />
                 </li>
               ),
             )}

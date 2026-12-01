@@ -333,6 +333,13 @@ pre.whats { white-space: pre-wrap; font-family: var(--font-body, inherit); font-
 .evento.ev-ajuste { border-left-color: var(--warn); }
 .evento.ev-registro { border-left-color: var(--doing); }
 .texto-evento { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; margin-top: 2px; }
+.texto-evento:has(> p, > ul, > ol) { white-space: normal; }
+.texto-evento > p { margin: 0 0 6px; }
+.texto-evento > .tf-titulo { font-weight: 600; margin-top: 10px; }
+.texto-evento > .tf-titulo:first-child { margin-top: 0; }
+.texto-evento > ul, .texto-evento > ol { margin: 0 0 6px; padding-left: 20px; }
+.texto-evento > ul li, .texto-evento > ol li { margin: 2px 0; }
+.texto-evento code { font-size: 13px; background: var(--line); padding: 0 4px; border-radius: 4px; }
 .cartoes-agentes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .lista-time { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .contador { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 2px; border-radius: 99px; background: var(--late); color: #fff; font-size: 11.5px; font-weight: 600; line-height: 18px; text-align: center; }
