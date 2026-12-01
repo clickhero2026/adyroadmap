@@ -144,8 +144,8 @@ const SCHEMA_PROPOSTA = {
   required: ["acao", "titulo", "tipo", "objetivo_id", "peso", "descricao"],
 };
 
-/** Lê o pedido com o Claude (API da Anthropic). Precisa de ANTHROPIC_API_KEY. */
-export const leitorClaude: LeitorIA = async ({ texto, objetivos, aberta }) => {
+/** Texto enviado à IA: lista de objetivos, pedido em aberto (se houver) e a mensagem nova. */
+function promptIA({ texto, objetivos, aberta }: EntradaIA) {
   const lista = objetivos.map((o) => `${o.id} | ${o.area_nome} | ${o.nome}`).join("\n");
   const partes = [
     "Você recebe pedidos de trabalho para o time que desenvolve o ady (app de marketing para pequenos negócios) e monta a tarefa para o painel.",
@@ -158,6 +158,36 @@ export const leitorClaude: LeitorIA = async ({ texto, objetivos, aberta }) => {
     );
   }
   partes.push(`Nova mensagem:\n${texto}`);
+  return partes.join("\n\n");
+}
+
+/** Lê o pedido pelo OpenRouter (API no formato da OpenAI). Precisa de OPENROUTER_API_KEY. */
+export const leitorOpenRouter: LeitorIA = async (e) => {
+  const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${process.env.OPENROUTER_API_KEY ?? ""}`,
+      "x-title": "ady roadmap",
+    },
+    body: JSON.stringify({
+      model: process.env.OPENROUTER_MODEL || "anthropic/claude-haiku-4.5",
+      max_tokens: 1500,
+      tools: [{ type: "function", function: { name: "proposta", description: "Tarefa montada a partir do pedido", parameters: SCHEMA_PROPOSTA } }],
+      tool_choice: { type: "function", function: { name: "proposta" } },
+      messages: [{ role: "user", content: promptIA(e) }],
+    }),
+    signal: AbortSignal.timeout(60000),
+  });
+  if (!r.ok) throw new Error(`OpenRouter respondeu ${r.status}: ${(await r.text()).slice(0, 300)}`);
+  const corpo = (await r.json()) as { choices?: { message?: { tool_calls?: { function?: { arguments?: string } }[]; content?: string } }[] };
+  const args = corpo.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
+  if (!args) throw new Error("A IA não devolveu a tarefa");
+  return JSON.parse(args) as SaidaIA;
+};
+
+/** Lê o pedido direto na API da Anthropic. Precisa de ANTHROPIC_API_KEY. */
+export const leitorClaude: LeitorIA = async (e) => {
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
@@ -170,7 +200,7 @@ export const leitorClaude: LeitorIA = async ({ texto, objetivos, aberta }) => {
       max_tokens: 1500,
       tools: [{ name: "proposta", description: "Tarefa montada a partir do pedido", input_schema: SCHEMA_PROPOSTA }],
       tool_choice: { type: "tool", name: "proposta" },
-      messages: [{ role: "user", content: partes.join("\n\n") }],
+      messages: [{ role: "user", content: promptIA(e) }],
     }),
     signal: AbortSignal.timeout(60000),
   });
@@ -181,13 +211,22 @@ export const leitorClaude: LeitorIA = async ({ texto, objetivos, aberta }) => {
   return uso.input;
 };
 
+/** Qual IA está configurada (OpenRouter tem preferência). */
+export function iaConfigurada(): "openrouter" | "anthropic" | null {
+  if (process.env.OPENROUTER_API_KEY) return "openrouter";
+  if (process.env.ANTHROPIC_API_KEY) return "anthropic";
+  return null;
+}
+
 let leitorDeTeste: LeitorIA | null = null;
 /** Só para testes: troca a IA por uma função conhecida (null volta ao normal). */
 export function usarLeitor(l: LeitorIA | null) {
   leitorDeTeste = l;
 }
 function leitor(): LeitorIA {
-  return leitorDeTeste ?? (process.env.ANTHROPIC_API_KEY ? leitorClaude : leitorSimples);
+  if (leitorDeTeste) return leitorDeTeste;
+  const ia = iaConfigurada();
+  return ia === "openrouter" ? leitorOpenRouter : ia === "anthropic" ? leitorClaude : leitorSimples;
 }
 
 /** Corrige o que veio da IA: campos faltando, objetivo inexistente, tamanho fora de 1 a 3. */

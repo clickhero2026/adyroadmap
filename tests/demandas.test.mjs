@@ -19,6 +19,7 @@ before(async () => {
   await runMigrations(url);
   process.env.DATABASE_URL = url;
   delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.OPENROUTER_API_KEY;
   dm = await import("../src/lib/demandas.ts");
   d = await import("../src/lib/dados.ts");
   sql = postgres(url, { max: 1, onnotice: () => {} });
@@ -167,4 +168,31 @@ test("tipo por palavras", () => {
   assert.equal(dm.tipoPorPalavras("Não funciona o login"), "bug");
   assert.equal(dm.tipoPorPalavras("mudar o texto do botão"), "ajuste");
   assert.equal(dm.tipoPorPalavras("exportar relatório"), "funcao");
+});
+
+test("OpenRouter: com a chave, manda o pedido no formato da OpenAI e lê a resposta da tool", async () => {
+  const fetchOriginal = globalThis.fetch;
+  let pedido;
+  globalThis.fetch = async (url, init) => {
+    pedido = { url, corpo: JSON.parse(init.body), auth: init.headers.authorization };
+    const args = { acao: "nova", titulo: "Exportar relatório em PDF", tipo: "funcao", objetivo_id: 1, peso: 2, descricao: "Pronto quando: baixa o PDF." };
+    return new Response(JSON.stringify({ choices: [{ message: { tool_calls: [{ function: { name: "proposta", arguments: JSON.stringify(args) } }] } }] }));
+  };
+  process.env.OPENROUTER_API_KEY = "chave-teste";
+  process.env.ANTHROPIC_API_KEY = "outra";
+  try {
+    assert.equal(dm.iaConfigurada(), "openrouter");
+    const r = await msg("quero exportar o relatório em pdf");
+    assert.equal(pedido.url, "https://openrouter.ai/api/v1/chat/completions");
+    assert.equal(pedido.auth, "Bearer chave-teste");
+    assert.equal(pedido.corpo.model, "anthropic/claude-haiku-4.5");
+    assert.equal(pedido.corpo.tool_choice.function.name, "proposta");
+    assert.match(pedido.corpo.messages[0].content, /Calendário de posts/);
+    assert.match(r.resposta, /\*Exportar relatório em PDF\*/);
+    assert.match(r.resposta, /Objetivo: Calendário de posts/);
+  } finally {
+    globalThis.fetch = fetchOriginal;
+    delete process.env.OPENROUTER_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+  }
 });
