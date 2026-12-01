@@ -68,7 +68,7 @@ O container roda, junto com o site, um worker (`scripts/whatsapp.mjs`, Baileys) 
 - a cada 3 dias úteis, a partir da hora escolhida, manda no grupo escolhido o resumo: concluído desde o último envio, em andamento, em testes e atrasados;
 - se ligado na tela, lê o **grupo de demandas** e repassa cada mensagem ao app (`POST /api/interno/demanda`). O app (`src/lib/demandas.ts`) monta a tarefa com a IA, responde no grupo com 🤖 e só cria no quadro depois de um "ok" (ou descarta com "cancelar"; outro texto ajusta). Só aceita o número conectado e os números liberados na tela. Outros grupos e conversas são ignorados.
 
-Para a IA entender os pedidos: `OPENROUTER_API_KEY` (créditos do OpenRouter) e, opcional, `OPENROUTER_MODEL` (padrão `anthropic/claude-haiku-4.5`; o modelo precisa aceitar tools). Também funciona direto na Anthropic com `ANTHROPIC_API_KEY` e `ANTHROPIC_MODEL`; se as duas chaves existirem, vale o OpenRouter. Sem chave, o título é o começo do texto e a tarefa vai para o objetivo de reserva.
+Para a IA entender os pedidos: `OPENROUTER_API_KEY` (créditos do OpenRouter) e, opcional, `OPENROUTER_MODEL` (padrão `anthropic/claude-haiku-4.5`; o modelo precisa aceitar tools). Também funciona direto na Anthropic com `ANTHROPIC_API_KEY` e `ANTHROPIC_MODEL`; se as duas chaves existirem, vale o OpenRouter. Sem chave (ou se a IA não responder), o robô avisa no grupo e não guarda o pedido. Quando a IA não acha o objetivo, o robô pergunta no grupo e só cria a tarefa depois que ele for definido.
 
 Variáveis opcionais: `APP_URL` (link no fim da mensagem, padrão `https://roadmap.useady.com.br`), `WA_PORT` (porta interna, padrão 3100), `WHATSAPP_DESLIGADO=1` (não sobe o worker).
 O Baileys não é oficial: o WhatsApp pode bloquear o número que o usa.

@@ -34,19 +34,18 @@ after(async () => {
 });
 
 beforeEach(async () => {
-  dm.usarLeitor(null);
+  dm.usarLeitor(dm.leitorSimples);
   await sql`DELETE FROM demandas`;
-  await dm.salvarConfigDemandas({ grupo_id: GRUPO, ativo: true, numeros: "+55 (11) 98888-7777", objetivo_id: 2 });
+  await dm.salvarConfigDemandas({ grupo_id: GRUPO, ativo: true, numeros: "+55 (11) 98888-7777" });
 });
 
 const msg = (texto, extra = {}) => dm.receberMensagem({ grupoId: GRUPO, texto, autor: "Rafael", numero: "5511999990000", deMim: true, ...extra });
 const pendentes = async () => (await sql`SELECT count(*)::int AS n FROM demandas WHERE status = 'pendente'`)[0].n;
 
-test("configuração: exige grupo e objetivo de reserva para ligar; números viram só dígitos", async () => {
-  await assert.rejects(dm.salvarConfigDemandas({ grupo_id: "", ativo: true, numeros: "", objetivo_id: 2 }), /grupo/);
-  await assert.rejects(dm.salvarConfigDemandas({ grupo_id: GRUPO, ativo: true, numeros: "", objetivo_id: null }), /objetivo/);
-  await assert.rejects(dm.salvarConfigDemandas({ grupo_id: "inventado@g.us", ativo: true, numeros: "", objetivo_id: 2 }), /grupo/);
-  await dm.salvarConfigDemandas({ grupo_id: GRUPO, ativo: true, numeros: "+55 11 98888-7777\n123\n5511988887777", objetivo_id: 2 });
+test("configuração: exige grupo para ligar; números viram só dígitos", async () => {
+  await assert.rejects(dm.salvarConfigDemandas({ grupo_id: "", ativo: true, numeros: "" }), /grupo/);
+  await assert.rejects(dm.salvarConfigDemandas({ grupo_id: "inventado@g.us", ativo: true, numeros: "" }), /grupo/);
+  await dm.salvarConfigDemandas({ grupo_id: GRUPO, ativo: true, numeros: "+55 11 98888-7777\n123\n5511988887777" });
   const c = await dm.configDemandas();
   assert.deepEqual(c.numeros, ["5511988887777"]);
   assert.equal(c.grupo_nome, "📥 Demandas ady");
@@ -56,21 +55,29 @@ test("ignora outro grupo, desligado, número não liberado e mensagem do própri
   assert.equal((await msg("bug no calendário", { grupoId: "outro@g.us" })).resposta, null);
   assert.equal((await msg("bug no calendário", { deMim: false, numero: "5511900000000" })).resposta, null);
   assert.equal((await msg("🤖 *Nova tarefa*")).resposta, null);
-  await dm.salvarConfigDemandas({ grupo_id: GRUPO, ativo: false, numeros: "", objetivo_id: 2 });
+  await dm.salvarConfigDemandas({ grupo_id: GRUPO, ativo: false, numeros: "" });
   assert.equal((await msg("bug no calendário")).resposta, null);
   assert.equal(await pendentes(), 0);
   // Número liberado pode mandar.
-  await dm.salvarConfigDemandas({ grupo_id: GRUPO, ativo: true, numeros: "5511988887777", objetivo_id: 2 });
+  await dm.salvarConfigDemandas({ grupo_id: GRUPO, ativo: true, numeros: "5511988887777" });
   assert.match((await msg("bug no calendário", { deMim: false, numero: "5511988887777" })).resposta, /Nova tarefa/);
 });
 
-test("sem IA: título é o começo do texto, tipo por palavras e objetivo de reserva; ok cria a tarefa", async () => {
+test("objetivo em aberto: robô pergunta, ok não cria até definir; com objetivo, ok cria a tarefa", async () => {
   const r = await msg("Bug: o calendário não salva post agendado no domingo");
   assert.ok(r.demandaId);
   assert.match(r.resposta, /\*o calendário não salva post agendado no domingo\*/);
   assert.match(r.resposta, /Bug · tamanho M/);
-  assert.match(r.resposta, /Objetivo: Entrada \(Geral\)/);
+  assert.match(r.resposta, /ainda não sei/);
   assert.equal(await pendentes(), 1);
+  assert.match((await msg("ok")).resposta, /em qual área ou objetivo/);
+  assert.equal(await pendentes(), 1, "sem objetivo continua esperando");
+
+  // Rafael responde a área; a IA (aqui simulada) acerta o objetivo.
+  dm.usarLeitor(async (e) => ({ ...e.aberta.proposta, acao: "ajuste", objetivo_id: 2 }));
+  const aj = await msg("é no geral");
+  assert.equal(aj.demandaId, r.demandaId);
+  assert.match(aj.resposta, /Objetivo: Entrada \(Geral\)/);
 
   const ok = await msg("OK!");
   assert.match(ok.resposta, /✅ Criada no quadro/);
@@ -115,15 +122,15 @@ test("com IA: escolhe objetivo, ajusta pela conversa e cancela", async () => {
   assert.equal(await pendentes(), 0);
 });
 
-test("IA com resposta ruim: objetivo inexistente vai para a reserva e campos faltando são preenchidos", async () => {
+test("IA com resposta ruim: objetivo inexistente fica em aberto e campos faltando são preenchidos", async () => {
   dm.usarLeitor(async () => ({ acao: "nova", objetivo_id: 999, peso: 7, tipo: "x" }));
   const r = await msg("trocar a cor do botão de publicar");
-  assert.match(r.resposta, /Objetivo: Entrada/);
+  assert.match(r.resposta, /ainda não sei/);
   assert.match(r.resposta, /Ajuste · tamanho M/);
   assert.match(r.resposta, /trocar a cor do botão de publicar/);
 });
 
-test("IA fora do ar: cai no modo simples sem perder o pedido", async () => {
+test("IA fora do ar ou sem chave: avisa e não guarda nada", async () => {
   dm.usarLeitor(async () => {
     throw new Error("timeout");
   });
@@ -131,14 +138,21 @@ test("IA fora do ar: cai no modo simples sem perder o pedido", async () => {
   console.error = () => {};
   try {
     const r = await msg("nova função: exportar relatório em PDF");
-    assert.match(r.resposta, /Nova tarefa/);
-    assert.match(r.resposta, /exportar relatório em PDF/);
+    assert.match(r.resposta, /não respondeu/);
+    assert.equal(await pendentes(), 0);
   } finally {
     console.error = original;
   }
+  dm.usarLeitor(null);
+  assert.match((await msg("outro pedido")).resposta, /não está configurada/);
+  assert.equal(await pendentes(), 0);
 });
 
 test("dois pedidos: ok citando confirma o certo", async () => {
+  // Simula a IA: "bug ..." é pedido novo (no objetivo 1); o resto é ajuste do pedido em aberto.
+  dm.usarLeitor(async (e) =>
+    e.texto.startsWith("bug") ? { ...(await dm.leitorSimples({ ...e, aberta: null })), objetivo_id: 1 } : dm.leitorSimples(e),
+  );
   const a = await msg("bug A");
   await dm.marcarMensagemDaDemanda(a.demandaId, "MSG-A");
   const b = await msg("bug B"); // sem IA, mensagem nova sem citar é pedido novo
@@ -178,6 +192,7 @@ test("OpenRouter: com a chave, manda o pedido no formato da OpenAI e lê a respo
     const args = { acao: "nova", titulo: "Exportar relatório em PDF", tipo: "funcao", objetivo_id: 1, peso: 2, descricao: "Pronto quando: baixa o PDF." };
     return new Response(JSON.stringify({ choices: [{ message: { tool_calls: [{ function: { name: "proposta", arguments: JSON.stringify(args) } }] } }] }));
   };
+  dm.usarLeitor(null);
   process.env.OPENROUTER_API_KEY = "chave-teste";
   process.env.ANTHROPIC_API_KEY = "outra";
   try {

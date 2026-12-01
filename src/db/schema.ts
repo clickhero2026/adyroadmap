@@ -174,7 +174,7 @@ export const whatsapp = pgTable("whatsapp", {
   grupoNome: text("grupo_nome"),
   ativo: boolean("ativo").notNull().default(false), // envio automático ligado
   hora: integer("hora").notNull().default(9),
-  // Demandas pelo WhatsApp: grupo onde o Rafael manda pedidos, quem pode mandar e objetivo de reserva.
+  // Demandas pelo WhatsApp: grupo onde o Rafael manda pedidos, quem pode mandar. demandas_objetivo_id ficou sem uso (o robô pergunta o objetivo quando não sabe).
   demandasGrupoId: text("demandas_grupo_id"),
   demandasGrupoNome: text("demandas_grupo_nome"),
   demandasAtivo: boolean("demandas_ativo").notNull().default(false),
