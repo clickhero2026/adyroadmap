@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { exigirAdmin } from "@/lib/auth";
 import { comandoWhatsApp, salvarConfigWhatsApp } from "@/lib/whatsapp";
+import { salvarConfigDemandas } from "@/lib/demandas";
 import {
   ErroValidacao,
   atualizarTarefa,
@@ -217,4 +218,16 @@ export async function acaoWhatsAppSalvar(form: FormData) {
   });
   revalidatePath("/app/whatsapp");
   redirect("/app/whatsapp?ok=" + encodeURIComponent("Configuração salva"));
+}
+
+export async function acaoDemandasSalvar(form: FormData) {
+  await exigirAdmin();
+  await tentar("/app/whatsapp?ok=" + encodeURIComponent("Demandas salvas"), () =>
+    salvarConfigDemandas({
+      grupo_id: String(form.get("demandas_grupo_id") ?? ""),
+      ativo: form.get("demandas_ativo") === "on",
+      numeros: String(form.get("demandas_numeros") ?? ""),
+      objetivo_id: Number(form.get("demandas_objetivo_id")) || null,
+    }),
+  );
 }

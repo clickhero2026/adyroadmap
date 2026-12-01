@@ -60,12 +60,15 @@ Usuários: tela **Usuários** (só admin). Perfis:
 
 Pelo console do serviço também funciona: `npm run user:add -- email "Nome" "senha" [admin|diretor]`.
 
-## WhatsApp (resumo para os diretores)
+## WhatsApp (resumo para os diretores e demandas)
 
 O container roda, junto com o site, um worker (`scripts/whatsapp.mjs`, Baileys) que:
 - conecta o WhatsApp pelo QR code da tela **WhatsApp** (só admin), como um aparelho conectado;
 - guarda a sessão no banco (tabela `whatsapp_auth`), então não precisa de volume no Easypanel;
-- a cada 3 dias úteis, a partir da hora escolhida, manda no grupo escolhido o resumo: concluído desde o último envio, em andamento, em testes e atrasados.
+- a cada 3 dias úteis, a partir da hora escolhida, manda no grupo escolhido o resumo: concluído desde o último envio, em andamento, em testes e atrasados;
+- se ligado na tela, lê o **grupo de demandas** e repassa cada mensagem ao app (`POST /api/interno/demanda`). O app (`src/lib/demandas.ts`) monta a tarefa com a IA, responde no grupo com 🤖 e só cria no quadro depois de um "ok" (ou descarta com "cancelar"; outro texto ajusta). Só aceita o número conectado e os números liberados na tela. Outros grupos e conversas são ignorados.
+
+Para a IA entender os pedidos: `ANTHROPIC_API_KEY` (API da Anthropic, cobrada por uso) e, opcional, `ANTHROPIC_MODEL` (padrão `claude-haiku-5-5`). Sem a chave, o título é o começo do texto e a tarefa vai para o objetivo de reserva.
 
 Variáveis opcionais: `APP_URL` (link no fim da mensagem, padrão `https://roadmap.useady.com.br`), `WA_PORT` (porta interna, padrão 3100), `WHATSAPP_DESLIGADO=1` (não sobe o worker).
 O Baileys não é oficial: o WhatsApp pode bloquear o número que o usa.

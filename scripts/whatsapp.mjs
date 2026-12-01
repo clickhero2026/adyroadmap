@@ -1,10 +1,12 @@
-// Worker do WhatsApp: mantém a conexão (Baileys), mostra o QR na tela do painel e manda o resumo
-// do roadmap para o grupo dos diretores a cada 3 dias úteis. Roda no mesmo container, iniciado por start.mjs.
+// Worker do WhatsApp: mantém a conexão (Baileys), mostra o QR na tela do painel, manda o resumo
+// do roadmap para o grupo dos diretores a cada 3 dias úteis e repassa ao app as mensagens do grupo de demandas.
+// Roda no mesmo container, iniciado por start.mjs.
 //
 // Fala com o app por dois caminhos:
 //  - banco (tabela whatsapp): estado da conexão, QR, grupos e configuração escolhida na tela;
 //  - HTTP só em 127.0.0.1 (WA_PORT): comandos da tela (conectar, desconectar, atualizar grupos, enviar agora).
-// O texto da mensagem é montado pelo app (GET /api/interno/resumo), para existir uma única versão dele.
+// O texto do resumo é montado pelo app (GET /api/interno/resumo) e a conversa das demandas é decidida pelo app
+// (POST /api/interno/demanda). Mensagens de outros grupos e conversas são ignoradas sem serem lidas.
 import { createHmac } from "node:crypto";
 import http from "node:http";
 import postgres from "postgres";
@@ -101,6 +103,11 @@ async function conectar() {
   });
   sock = s;
   s.ev.on("creds.update", auth.salvar);
+  s.ev.on("messages.upsert", ({ messages }) => {
+    for (const m of messages) {
+      fila = fila.then(() => tratarMensagem(s, m)).catch((e) => log("erro ao tratar mensagem:", e.message));
+    }
+  });
   s.ev.on("connection.update", async (u) => {
     try {
       if (u.qr) {
@@ -223,6 +230,81 @@ async function talvezEnviar() {
   await enviar(false).catch((e) => log("falha no envio automático:", e.message));
 }
 
+// ---------- demandas (grupo onde o Rafael manda pedidos) ----------
+
+let fila = Promise.resolve(); // uma mensagem por vez, para o "ok" não passar na frente do pedido
+const enviadasPeloRobo = new Set();
+const respostasRecentes = [];
+let cfgDemandas = { grupo: null, lidoEm: 0 };
+
+async function grupoDemandas() {
+  if (Date.now() - cfgDemandas.lidoEm > 30000) {
+    const [c] = await sql`SELECT demandas_grupo_id, demandas_ativo FROM whatsapp WHERE id = 1`;
+    cfgDemandas = { grupo: c?.demandas_ativo ? c.demandas_grupo_id : null, lidoEm: Date.now() };
+  }
+  return cfgDemandas.grupo;
+}
+
+/** Texto, mensagem citada e tipo de mídia. null = não é mensagem de gente (reação, aviso do sistema…). */
+function conteudo(msg) {
+  let m = msg.message;
+  if (!m) return null;
+  m = m.ephemeralMessage?.message ?? m.viewOnceMessageV2?.message ?? m.viewOnceMessage?.message ?? m.documentWithCaptionMessage?.message ?? m;
+  const texto =
+    m.conversation ?? m.extendedTextMessage?.text ?? m.imageMessage?.caption ?? m.videoMessage?.caption ?? m.documentMessage?.caption ?? "";
+  const ctx = m.extendedTextMessage?.contextInfo ?? m.imageMessage?.contextInfo ?? m.videoMessage?.contextInfo ?? m.documentMessage?.contextInfo;
+  const midia = m.audioMessage ? "audio" : m.imageMessage || m.videoMessage || m.documentMessage || m.stickerMessage ? "outra" : null;
+  if (!texto && !midia) return null;
+  return { texto, citadaId: ctx?.stanzaId ?? null, midia };
+}
+
+const soNumero = (jid) => (jid ?? "").split("@")[0].split(":")[0].replace(/\D/g, "");
+
+async function tratarMensagem(s, m) {
+  const jid = m.key?.remoteJid;
+  if (!jid || !m.key.id || enviadasPeloRobo.has(m.key.id)) return;
+  const grupo = await grupoDemandas();
+  if (!grupo || jid !== grupo) return;
+  // Só mensagens novas (ao reconectar o WhatsApp pode reenviar mensagens antigas).
+  if (Number(m.messageTimestamp ?? 0) < Date.now() / 1000 - 600) return;
+  const c = conteudo(m);
+  if (!c) return;
+  const [nova] = await sql`INSERT INTO whatsapp_recebidas (msg_id) VALUES (${m.key.id}) ON CONFLICT DO NOTHING RETURNING msg_id`;
+  if (!nova) return;
+
+  // Em grupo o autor pode vir como LID (id interno); o número de telefone fica em participantAlt.
+  const participante = [m.key.participant, m.key.participantAlt].find((j) => j?.endsWith("@s.whatsapp.net"));
+  const numero = m.key.fromMe ? soNumero(s.user?.id) : soNumero(participante);
+  const r = await fetch(`http://127.0.0.1:${PORTA_APP}/api/interno/demanda`, {
+    method: "POST",
+    headers: { "x-interno": TOKEN, "content-type": "application/json" },
+    body: JSON.stringify({ grupoId: jid, texto: c.texto, citadaId: c.citadaId, midia: c.midia, autor: m.pushName || numero, numero, deMim: !!m.key.fromMe }),
+    signal: AbortSignal.timeout(90000),
+  });
+  if (!r.ok) throw new Error(`app respondeu ${r.status} à demanda`);
+  const { resposta, demandaId } = await r.json();
+  if (!resposta || sock !== s) return;
+
+  // Freio de segurança: no máximo 30 respostas a cada 10 minutos.
+  const agora = Date.now();
+  while (respostasRecentes.length && respostasRecentes[0] < agora - 600000) respostasRecentes.shift();
+  if (respostasRecentes.length >= 30) return log("muitas respostas seguidas no grupo de demandas; segurando");
+  respostasRecentes.push(agora);
+
+  const enviada = await s.sendMessage(jid, { text: resposta }, { quoted: m });
+  if (enviada?.key?.id) {
+    enviadasPeloRobo.add(enviada.key.id);
+    if (enviadasPeloRobo.size > 500) enviadasPeloRobo.delete(enviadasPeloRobo.values().next().value);
+    if (demandaId) {
+      await fetch(`http://127.0.0.1:${PORTA_APP}/api/interno/demanda`, {
+        method: "POST",
+        headers: { "x-interno": TOKEN, "content-type": "application/json" },
+        body: JSON.stringify({ demandaId, msgId: enviada.key.id }),
+      });
+    }
+  }
+}
+
 // ---------- comandos da tela ----------
 
 const COMANDOS = {
@@ -261,4 +343,5 @@ if ((await ler("creds"))?.registered) {
   await marcar({ status: "desconectado", qr: null });
 }
 setInterval(() => talvezEnviar().catch((e) => log("erro no agendador", e.message)), 5 * 60 * 1000);
+setInterval(() => sql`DELETE FROM whatsapp_recebidas WHERE recebida_em < now() - interval '7 days'`.catch(() => {}), 6 * 3600 * 1000);
 setTimeout(() => talvezEnviar().catch(() => {}), 60 * 1000);

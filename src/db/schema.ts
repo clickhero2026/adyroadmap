@@ -149,6 +149,12 @@ export const whatsapp = pgTable("whatsapp", {
   grupoNome: text("grupo_nome"),
   ativo: boolean("ativo").notNull().default(false), // envio automático ligado
   hora: integer("hora").notNull().default(9),
+  // Demandas pelo WhatsApp: grupo onde o Rafael manda pedidos, quem pode mandar e objetivo de reserva.
+  demandasGrupoId: text("demandas_grupo_id"),
+  demandasGrupoNome: text("demandas_grupo_nome"),
+  demandasAtivo: boolean("demandas_ativo").notNull().default(false),
+  demandasNumeros: text("demandas_numeros").notNull().default(""), // um número por linha, só dígitos
+  demandasObjetivoId: integer("demandas_objetivo_id").references(() => objetivos.id, { onDelete: "set null" }),
   atualizadoEm: timestamp("atualizado_em", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -160,4 +166,23 @@ export const whatsappEnvios = pgTable("whatsapp_envios", {
   ok: boolean("ok").notNull(),
   erro: text("erro"),
   manual: boolean("manual").notNull().default(false),
+});
+
+// Pedido recebido no grupo de demandas. Fica "pendente" até alguém responder ok (vira tarefa) ou cancelar.
+export const demandas = pgTable("demandas", {
+  id: serial("id").primaryKey(),
+  criadaEm: timestamp("criada_em", { withTimezone: true }).notNull().defaultNow(),
+  atualizadaEm: timestamp("atualizada_em", { withTimezone: true }).notNull().defaultNow(),
+  autor: text("autor").notNull(), // nome no WhatsApp ou número
+  pedido: text("pedido").notNull(), // mensagens do pedido e dos ajustes, na ordem
+  proposta: jsonb("proposta").$type<{ titulo: string; tipo: string; objetivo_id: number; peso: number; descricao: string }>().notNull(),
+  status: text("status").notNull().default("pendente"), // pendente | criada | cancelada
+  tarefaId: integer("tarefa_id").references(() => tarefas.id, { onDelete: "set null" }),
+  msgId: text("msg_id"), // mensagem do robô com a proposta (para responder citando)
+});
+
+// Mensagens do grupo de demandas já tratadas (evita tratar duas vezes quando o WhatsApp reenvia).
+export const whatsappRecebidas = pgTable("whatsapp_recebidas", {
+  msgId: text("msg_id").primaryKey(),
+  recebidaEm: timestamp("recebida_em", { withTimezone: true }).notNull().defaultNow(),
 });

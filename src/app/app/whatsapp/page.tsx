@@ -1,12 +1,14 @@
 // Conexão do WhatsApp e resumo automático para o grupo dos diretores (só admin).
 import { AbasConfiguracoes } from "@/components/Nav";
 import { exigirAdmin } from "@/lib/auth";
-import { resumoRoadmap } from "@/lib/dados";
+import { listarObjetivos, resumoRoadmap } from "@/lib/dados";
+import { configDemandas, NOME_TIPO, ultimasDemandas } from "@/lib/demandas";
 import { textoWhatsApp } from "@/lib/resumo";
 import { dataBR, hojeSP, somarDias } from "@/lib/rotulos";
 import { desdeProximo, estadoWhatsApp, proximoEnvio, ultimosEnvios } from "@/lib/whatsapp";
 import { AtualizarSozinho } from "@/components/AtualizarSozinho";
 import {
+  acaoDemandasSalvar,
   acaoWhatsAppConectar,
   acaoWhatsAppDesconectar,
   acaoWhatsAppEnviar,
@@ -26,7 +28,16 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
   await exigirAdmin();
   const { erro, ok } = await searchParams;
   const hoje = hojeSP();
-  const [e, envios, proximo, desde] = await Promise.all([estadoWhatsApp(), ultimosEnvios(), proximoEnvio(), desdeProximo()]);
+  const [e, envios, proximo, desde, dem, demandas, objetivos] = await Promise.all([
+    estadoWhatsApp(),
+    ultimosEnvios(),
+    proximoEnvio(),
+    desdeProximo(),
+    configDemandas(),
+    ultimasDemandas(),
+    listarObjetivos(),
+  ]);
+  const temIA = !!process.env.ANTHROPIC_API_KEY;
   const previa = textoWhatsApp(await resumoRoadmap(desde), hoje);
   const st = NOME_STATUS[e.status] ?? NOME_STATUS.desconectado;
 
@@ -37,7 +48,10 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
       <header className="cabecalho">
         <div>
           <h1>WhatsApp</h1>
-          <p>Resumo do roadmap no grupo dos diretores a cada 3 dias úteis: o que está em andamento, o que ficou pronto e o que está em testes.</p>
+          <p>
+            Resumo do roadmap no grupo dos diretores a cada 3 dias úteis e recebimento de demandas por um grupo seu, que viram
+            tarefas no quadro.
+          </p>
         </div>
       </header>
       {erro && <div className="erro">{erro}</div>}
@@ -53,8 +67,8 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
           <>
             {e.erro && <div className="erro" style={{ marginBottom: 12 }}>{e.erro}</div>}
             <p className="muted" style={{ marginTop: 0 }}>
-              O painel entra como um aparelho conectado ao seu WhatsApp, igual ao WhatsApp Web. Ele só envia o resumo no grupo
-              escolhido e não lê suas conversas.
+              O painel entra como um aparelho conectado ao seu WhatsApp, igual ao WhatsApp Web. Ele envia o resumo no grupo
+              escolhido e, se você ligar, lê só o grupo de demandas. As outras conversas ficam de fora.
             </p>
             <form action={acaoWhatsAppConectar}>
               <button className="primario" type="submit">
@@ -145,6 +159,91 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
           </>
         )}
       </section>
+
+      {e.status === "conectado" && (
+        <section className="summary">
+          <div className="cabecalho" style={{ marginBottom: 12 }}>
+            <h2 style={{ margin: 0 }}>Demandas pelo WhatsApp</h2>
+            <span className={`badge ${dem.ativo ? "done" : "mute"}`}>{dem.ativo ? "Ligado" : "Desligado"}</span>
+          </div>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Escreva um pedido (função nova, bug ou ajuste) no grupo escolhido. O robô responde com a tarefa montada e só cria no
+            quadro quando você responder <b>ok</b>. Para descartar, responda <b>cancelar</b>; para mudar algo, escreva o que mudar.
+            Mande <b>ajuda</b> no grupo para ver as instruções.
+          </p>
+          {!temIA && (
+            <div className="erro" style={{ marginBottom: 12 }}>
+              Sem a chave da IA, a tarefa usa o começo do texto como título e cai no objetivo de reserva. Para o robô entender
+              o pedido, coloque ANTHROPIC_API_KEY nas variáveis do roadmap-web no Easypanel.
+            </div>
+          )}
+          <form action={acaoDemandasSalvar} className="form" style={{ padding: 0, border: 0 }}>
+            <div className="linha">
+              <label>
+                Grupo de demandas
+                <select name="demandas_grupo_id" defaultValue={dem.grupo_id ?? ""}>
+                  <option value="">Escolha o grupo…</option>
+                  {e.grupos.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.nome}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Objetivo de reserva
+                <select name="demandas_objetivo_id" defaultValue={dem.objetivo_id ?? ""}>
+                  <option value="">Escolha o objetivo…</option>
+                  {objetivos.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.area_nome} · {o.nome}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <p className="small muted" style={{ margin: "0 0 8px" }}>
+              Use um grupo só para isso, diferente do grupo dos diretores. O objetivo de reserva recebe o pedido quando o
+              robô não souber onde ele se encaixa.
+            </p>
+            <label>
+              Outros números que podem mandar demandas (um por linha, com DDD)
+              <textarea name="demandas_numeros" rows={3} defaultValue={dem.numeros.join("\n")} placeholder="5511999990000" />
+            </label>
+            <p className="small muted" style={{ margin: "0 0 8px" }}>
+              Você (+{e.numero}) sempre pode. Mensagens de quem não está na lista são ignoradas.
+            </p>
+            <label className="check">
+              <input type="checkbox" name="demandas_ativo" defaultChecked={dem.ativo} /> Receber demandas neste grupo
+            </label>
+            <div className="acoes">
+              <button className="primario" type="submit">
+                Salvar demandas
+              </button>
+            </div>
+          </form>
+          {demandas.length > 0 && (
+            <>
+              <h3>Últimos pedidos</h3>
+              <ul className="checks">
+                {demandas.map((d) => (
+                  <li key={d.id}>
+                    <span className={`badge ${d.status === "criada" ? "done" : d.status === "cancelada" ? "mute" : "warn"}`}>
+                      {d.status === "criada" ? "Virou tarefa" : d.status === "cancelada" ? "Descartado" : "Esperando ok"}
+                    </span>
+                    <div>
+                      {d.tarefa_id ? <a href={`/app/tarefas/${d.tarefa_id}`}>{d.proposta.titulo}</a> : d.proposta.titulo}
+                      <div className="small muted">
+                        {d.quando} · {d.autor} · {NOME_TIPO[d.proposta.tipo] ?? d.proposta.tipo}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+      )}
 
       <section className="summary">
         <h2>Prévia da próxima mensagem</h2>
