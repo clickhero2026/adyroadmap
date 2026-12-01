@@ -166,9 +166,10 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
             <span className={`badge ${dem.ativo ? "done" : "mute"}`}>{dem.ativo ? "Ligado" : "Desligado"}</span>
           </div>
           <p className="muted" style={{ marginTop: 0 }}>
-            Escreva um pedido (função nova, bug ou ajuste) no grupo escolhido. O robô responde com a tarefa montada e só cria no
-            quadro quando você responder <b>ok</b>. Para descartar, responda <b>cancelar</b>; para mudar algo, escreva o que mudar.
-            Mande <b>ajuda</b> no grupo para ver as instruções.
+            Mande um pedido (função nova, bug ou ajuste) no grupo escolhido, em texto, áudio ou print. O robô responde com a
+            tarefa montada e, quando você responder <b>ok</b>, cria no quadro já mandando para o time de agentes (os prints vão
+            anexados). Para descartar, responda <b>cancelar</b>; para mudar algo, escreva o que mudar. Mande <b>ajuda</b> no
+            grupo para ver as instruções.
           </p>
           {!temIA && (
             <div className="erro" style={{ marginBottom: 12 }}>
