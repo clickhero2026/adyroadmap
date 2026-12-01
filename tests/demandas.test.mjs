@@ -291,9 +291,10 @@ test("imagem: vai para a IA, fica guardada e vira anexo da tarefa no ok", async 
   const t = await d.buscarTarefa(dem.tarefa_id);
   assert.equal(t.prazo, "2099-01-10", "prazo dito na conversa vale");
   assert.equal(t.etapa_agente, "na_fila");
-  const eventos = await d.listarEventos(t.id);
-  assert.equal(eventos[0].anexos.length, 2);
-  assert.equal(eventos[0].anexos[0].tipo, "image/jpeg");
+  const anexos = await d.listarAnexos(t.id);
+  assert.equal(anexos.length, 2);
+  assert.equal(anexos[0].tipo, "image/jpeg");
+  assert.equal(anexos[0].evento_id, null, "no bloco Anexos da tarefa, não escondido no histórico");
   assert.equal((await sql`SELECT count(*)::int AS n FROM demanda_arquivos`)[0].n, 0, "depois de anexar, sai da área de espera");
 
   // Imagem que não é imagem de verdade.

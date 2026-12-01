@@ -3,7 +3,7 @@
 // O worker (scripts/whatsapp.mjs) só repassa as mensagens do grupo; toda a conversa é decidida aqui.
 // Áudio vira texto (transcrição) e imagem vai junto para a IA ler; a imagem é anexada à tarefa no "ok".
 import { db } from "./db";
-import { criarTarefa, enviarParaAgentes, ErroValidacao, registrarEvento, type ArquivoEnviado } from "./dados";
+import { anexarNaTarefa, criarTarefa, enviarParaAgentes, ErroValidacao, registrarEvento, type ArquivoEnviado } from "./dados";
 import { dataBR, diasUteisDepois, hojeSP } from "./rotulos";
 
 export type TipoDemanda = "funcao" | "bug" | "ajuste";
@@ -559,7 +559,7 @@ async function arquivosDaDemanda(id: number): Promise<ArquivoEnviado[]> {
   }));
 }
 
-/** No "ok": cria a tarefa (com prazo), guarda o pedido e as imagens no histórico e manda para o time de agentes. */
+/** No "ok": cria a tarefa (com prazo), anexa as imagens, guarda o pedido no histórico e manda para o time de agentes. */
 async function criar(d: Demanda, autor: string): Promise<Resposta> {
   const p = d.proposta;
   if (!p.objetivo_id) {
@@ -576,14 +576,18 @@ async function criar(d: Demanda, autor: string): Promise<Resposta> {
   }
   await db()`UPDATE demandas SET status = 'criada', tarefa_id = ${tarefaId}, atualizada_em = now() WHERE id = ${d.id}`;
   const pedido = `Pedido recebido pelo WhatsApp:\n\n${d.pedido}`;
+  // As imagens vão para o bloco Anexos da tarefa (no topo, à vista); o pedido fica no histórico.
   const imagens = await arquivosDaDemanda(d.id);
-  try {
-    await registrarEvento(tarefaId, quem, "registro", pedido, imagens);
-  } catch (e) {
-    if (!(e instanceof ErroValidacao)) throw e;
-    // Imagem recusada pelo painel não pode segurar a tarefa: guarda só o texto.
-    await registrarEvento(tarefaId, quem, "registro", `${pedido}\n\n(As imagens não puderam ser anexadas: ${e.message}.)`);
+  let aviso = "";
+  if (imagens.length) {
+    try {
+      await anexarNaTarefa(tarefaId, quem, imagens);
+    } catch (e) {
+      if (!(e instanceof ErroValidacao)) throw e;
+      aviso = `\n\n(As imagens não puderam ser anexadas: ${e.message}.)`; // não segura a tarefa
+    }
   }
+  await registrarEvento(tarefaId, quem, "registro", `${pedido}${aviso}`);
   await db()`DELETE FROM demanda_arquivos WHERE demanda_id = ${d.id}`;
 
   // Toda demanda do grupo vai direto para o time de agentes.
