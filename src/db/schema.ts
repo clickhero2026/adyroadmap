@@ -1,6 +1,8 @@
 import {
   boolean,
+  customType,
   date,
+  index,
   integer,
   jsonb,
   pgEnum,
@@ -103,6 +105,29 @@ export const tarefaEventos = pgTable("tarefa_eventos", {
   texto: text("texto").notNull(),
   criadoEm: timestamp("criado_em", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// Bytes de arquivo (anexos). Guardados no banco para não depender de volume no Easypanel.
+const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
+
+// Anexos (PDF e imagens): da tarefa (evento_id nulo, enviados na criação ou na própria tarefa)
+// ou de uma mensagem do histórico.
+export const anexos = pgTable(
+  "anexos",
+  {
+    id: serial("id").primaryKey(),
+    tarefaId: integer("tarefa_id")
+      .notNull()
+      .references(() => tarefas.id, { onDelete: "cascade" }),
+    eventoId: integer("evento_id").references(() => tarefaEventos.id, { onDelete: "cascade" }),
+    nome: text("nome").notNull(),
+    tipo: text("tipo").notNull(), // application/pdf | image/jpeg | image/png | ...
+    tamanho: integer("tamanho").notNull(),
+    dados: bytea("dados").notNull(),
+    autor: text("autor").notNull(),
+    criadoEm: timestamp("criado_em", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("anexos_tarefa_idx").on(t.tarefaId)],
+);
 
 // Um cartão por agente na tela Time. Atualizado pelo orquestrador a cada volta.
 export const agentes = pgTable("agentes", {

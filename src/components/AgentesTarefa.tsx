@@ -1,28 +1,48 @@
 // Bloco "Time de agentes" e histórico na tela da tarefa.
+// O histórico é uma linha do tempo: separador por dia, cada mensagem num cartão com autor, tipo e hora.
 // Quando a tarefa espera o Rafael, a decisão (aprovar, pedir ajuste, responder) fica no fim do histórico,
 // depois do que ele precisa ler.
-import type { Evento, Tarefa } from "@/lib/dados";
+import type { AnexoInfo, Evento, Tarefa } from "@/lib/dados";
 import { TextoFormatado } from "@/components/TextoFormatado";
-import { ETAPAS_AGENTE, NOMES_AGENTES, dataHoraBR } from "@/lib/rotulos";
+import { CampoAnexos } from "@/components/CampoAnexos";
+import { blocos } from "@/lib/formatacao";
+import {
+  ETAPAS_AGENTE,
+  FLUXO_AGENTES,
+  NOMES_AGENTES,
+  colunaDoFluxo,
+  dataHoraBR,
+  diaBR,
+  hojeSP,
+  horaBR,
+  tamanhoLegivel,
+} from "@/lib/rotulos";
 import {
   acaoAprovarSpec,
   acaoComentarTarefa,
   acaoEnviarAgentes,
+  acaoExcluirAnexo,
   acaoPedirAjuste,
   acaoTirarAgentes,
 } from "@/app/app/actions";
 
-const TIPO_EVENTO: Record<string, string> = {
-  comentario: "comentou",
-  registro: "escreveu",
-  tecnico: "registrou detalhes técnicos",
-  envio: "enviou para os agentes",
-  aprovacao: "aprovou a spec",
-  ajuste: "pediu ajuste",
-  retirada: "tirou dos agentes",
+const nomeAutor = (a: string) => NOMES_AGENTES[a] ?? a;
+const ehAgente = (e: Evento) => e.autor in NOMES_AGENTES || e.tipo === "registro" || e.tipo === "tecnico";
+
+// Como cada tipo aparece: mensagens viram cartão; envio, aprovação e retirada viram um marco curto.
+const MENSAGEM: Record<string, { rotulo: string; cor: string }> = {
+  registro: { rotulo: "Atualização", cor: "agente" },
+  comentario: { rotulo: "Comentário", cor: "pessoa" },
+  ajuste: { rotulo: "Pedido de ajuste / resposta", cor: "ajuste" },
+};
+const MARCO: Record<string, { frase: string; icone: string; cor: string; padrao: string }> = {
+  envio: { frase: "enviou a tarefa para os agentes", icone: "📤", cor: "ok", padrao: "Enviada para os agentes" },
+  aprovacao: { frase: "aprovou a spec", icone: "✅", cor: "done", padrao: "Spec aprovada" },
+  retirada: { frase: "tirou a tarefa dos agentes", icone: "↩️", cor: "mute", padrao: "Tirada dos agentes" },
 };
 
-const nomeAutor = (a: string) => NOMES_AGENTES[a] ?? a;
+// Mensagens longas e antigas dos agentes começam fechadas; a última fica sempre aberta.
+const LONGA = 900;
 
 function Ocultos({ id, voltar }: { id: number; voltar: string }) {
   return (
@@ -33,17 +53,98 @@ function Ocultos({ id, voltar }: { id: number; voltar: string }) {
   );
 }
 
+/** Miniaturas das imagens e cartões dos PDFs. Com "remover", cada anexo ganha um botão de tirar. */
+export function ListaAnexos({ anexos, remover }: { anexos: AnexoInfo[]; remover?: { id: number; voltar: string } }) {
+  if (!anexos.length) return null;
+  const imagens = anexos.filter((a) => a.tipo.startsWith("image/") && !/heic|heif/.test(a.tipo));
+  const arquivos = anexos.filter((a) => !imagens.includes(a));
+  const Tirar = ({ a }: { a: AnexoInfo }) =>
+    remover ? (
+      <form action={acaoExcluirAnexo} className="anexo-tirar">
+        <Ocultos id={remover.id} voltar={remover.voltar} />
+        <input type="hidden" name="anexo" value={a.id} />
+        <button type="submit" title={`Tirar ${a.nome}`} aria-label={`Tirar ${a.nome}`}>
+          ×
+        </button>
+      </form>
+    ) : null;
+  return (
+    <div className="anexos">
+      {imagens.length > 0 && (
+        <ul className="anexos-imagens">
+          {imagens.map((a) => (
+            <li key={a.id}>
+              <a href={`/app/anexos/${a.id}`} target="_blank" rel="noreferrer" title={a.nome}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={`/app/anexos/${a.id}`} alt={a.nome} loading="lazy" />
+              </a>
+              <span className="anexo-legenda">{a.nome}</span>
+              <Tirar a={a} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {arquivos.length > 0 && (
+        <ul className="anexos-arquivos">
+          {arquivos.map((a) => (
+            <li key={a.id}>
+              <a href={`/app/anexos/${a.id}`} target="_blank" rel="noreferrer">
+                <span className={`anexo-ico ${a.tipo === "application/pdf" ? "pdf" : "img"}`}>
+                  {a.tipo === "application/pdf" ? "PDF" : (a.nome.split(".").pop() ?? "").toUpperCase()}
+                </span>
+                <span className="anexo-nome">
+                  {a.nome}
+                  <span className="small muted">{tamanhoLegivel(a.tamanho)} · abrir ↗</span>
+                </span>
+              </a>
+              <Tirar a={a} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Trilha com as etapas do fluxo; a atual em destaque e as que dependem do Rafael marcadas. */
+function Trilha({ t, specAprovada }: { t: Tarefa; specAprovada: boolean }) {
+  const atual = colunaDoFluxo(t, specAprovada);
+  const idx = FLUXO_AGENTES.findIndex((c) => c.chave === atual);
+  return (
+    <ol className="trilha" aria-label="Etapas do time de agentes">
+      {FLUXO_AGENTES.map((c, i) => {
+        const estado = atual === "producao" || i < idx ? "feita" : i === idx ? "atual" : "depois";
+        return (
+          <li key={c.chave} className={`passo ${estado}${c.humano ? " humano" : ""}`} aria-current={estado === "atual" ? "step" : undefined}>
+            <span className="passo-bola">{estado === "feita" ? "✓" : c.humano ? "✋" : i + 1}</span>
+            <span className="passo-nome">{c.nome}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 const CHAMADA: Record<string, string> = {
-  aguardando_ok: "A spec está pronta. Leia o histórico abaixo e, no final, aprove ou peça ajuste.",
-  pronto_validar: "O PR está pronto. Veja o resumo no histórico, teste em homologação e faça o merge, ou peça ajuste no final.",
+  aguardando_ok: "A spec está pronta. Leia o histórico e, no final, aprove ou peça ajuste.",
+  pronto_validar: "O PR está pronto. Veja o resumo no histórico, teste na homologação e faça o merge, ou peça ajuste no final.",
   bloqueado: "Os agentes precisam de você. A pergunta está no fim do histórico; responda logo abaixo dela.",
 };
 
 function Decisao({ t, voltar }: { t: Tarefa; voltar: string }) {
+  const bloqueado = t.etapa_agente === "bloqueado";
   return (
-    <form className="form-limpo decisao">
+    <form className={`form-limpo decisao${bloqueado ? " travada" : ""}`}>
       <Ocultos id={t.id} voltar={voltar} />
-      <h3>Sua vez</h3>
+      <div className="decisao-topo">
+        <span className="decisao-mao" aria-hidden>
+          ✋
+        </span>
+        <div>
+          <h3>Sua vez</h3>
+          <p className="small muted">{CHAMADA[t.etapa_agente!]}</p>
+        </div>
+      </div>
       {t.etapa_agente === "pronto_validar" && t.link && (
         <div className="acoes">
           <a className="btn" href={t.link} target="_blank" rel="noreferrer">
@@ -52,9 +153,10 @@ function Decisao({ t, voltar }: { t: Tarefa; voltar: string }) {
         </div>
       )}
       <label>
-        {t.etapa_agente === "bloqueado" ? "Sua resposta" : "Comentário (obrigatório para pedir ajuste)"}
+        {bloqueado ? "Sua resposta" : "Comentário (obrigatório para pedir ajuste)"}
         <textarea name="texto" rows={3} maxLength={20000} />
       </label>
+      <CampoAnexos rotulo="" compacto />
       <div className="acoes">
         {t.etapa_agente === "aguardando_ok" && (
           <button className="primario" type="submit" formAction={acaoAprovarSpec}>
@@ -62,40 +164,180 @@ function Decisao({ t, voltar }: { t: Tarefa; voltar: string }) {
           </button>
         )}
         <button className={t.etapa_agente === "aguardando_ok" ? "" : "primario"} type="submit" formAction={acaoPedirAjuste}>
-          {t.etapa_agente === "bloqueado" ? "Responder" : "Pedir ajuste"}
+          {bloqueado ? "Responder" : "Pedir ajuste"}
         </button>
       </div>
       {t.etapa_agente === "pronto_validar" && (
-        <p className="small muted">Depois do merge, mude o status da tarefa para Concluída. Ela sai do time sozinha.</p>
+        <p className="small muted">Depois do merge, mude o status da tarefa para Concluída. Ela vai para Em produção sozinha.</p>
       )}
     </form>
   );
 }
 
-export function AgentesTarefa({ t, eventos, voltar }: { t: Tarefa; eventos: Evento[]; voltar: string }) {
+/** Primeira linha útil do texto, para o resumo de uma mensagem fechada. */
+function resumo(texto: string) {
+  const b = blocos(texto)[0];
+  if (!b) return "";
+  const linha =
+    b.tipo === "titulo" ? b.trechos : b.tipo === "paragrafo" ? b.linhas[0] : b.tipo === "lista" ? b.itens[0] : b.tipo === "citacao" ? b.linhas[0] : [];
+  const s = linha.map((x) => x.texto).join("");
+  return s.length > 140 ? `${s.slice(0, 140)}…` : s;
+}
+
+function Avatar({ e }: { e: Evento }) {
+  const agente = ehAgente(e);
+  return (
+    <span className={`msg-avatar ${agente ? "agente" : "pessoa"}`} aria-hidden>
+      {agente ? "🤖" : nomeAutor(e.autor).charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
+function Item({ e, recolher }: { e: Evento; recolher: boolean }) {
+  const quando = <time dateTime={e.criado_em} title={dataHoraBR(e.criado_em)}>{horaBR(e.criado_em)}</time>;
+
+  if (e.tipo === "tecnico") {
+    return (
+      <li className="hist-item marco tecnico">
+        <details>
+          <summary>
+            <span className="marco-ico" aria-hidden>
+              🔧
+            </span>
+            <span>
+              Detalhes técnicos de {nomeAutor(e.autor)} <span className="muted">(para os agentes)</span>
+            </span>
+            {quando}
+          </summary>
+          <div className="marco-texto">
+            <TextoFormatado texto={e.texto} />
+          </div>
+        </details>
+      </li>
+    );
+  }
+
+  const marco = MARCO[e.tipo];
+  if (marco) {
+    const extra = e.texto && e.texto !== marco.padrao;
+    return (
+      <li className={`hist-item marco ${marco.cor}`}>
+        <div className="marco-linha">
+          <span className="marco-ico" aria-hidden>
+            {marco.icone}
+          </span>
+          <span>
+            <b>{nomeAutor(e.autor)}</b> {marco.frase}
+          </span>
+          {quando}
+        </div>
+        {(extra || e.anexos.length > 0) && (
+          <div className="marco-texto">
+            {extra && <TextoFormatado texto={e.texto} />}
+            <ListaAnexos anexos={e.anexos} />
+          </div>
+        )}
+      </li>
+    );
+  }
+
+  const m = MENSAGEM[e.tipo] ?? { rotulo: e.tipo, cor: "pessoa" };
+  const corpo = (
+    <>
+      {e.texto && <TextoFormatado texto={e.texto} />}
+      <ListaAnexos anexos={e.anexos} />
+    </>
+  );
+  return (
+    <li className={`hist-item msg ${m.cor}`} id={`ev-${e.id}`}>
+      <Avatar e={e} />
+      <article className="msg-cartao">
+        <header className="msg-topo">
+          <b className="msg-autor">{nomeAutor(e.autor)}</b>
+          <span className="msg-tipo">{m.rotulo}</span>
+          {e.anexos.length > 0 && <span className="msg-clip">📎 {e.anexos.length}</span>}
+          {quando}
+        </header>
+        {recolher ? (
+          <details className="msg-recolhida">
+            <summary>
+              <span className="msg-resumo">{resumo(e.texto)}</span>
+              <span className="msg-abrir">Ler mensagem completa</span>
+            </summary>
+            <div className="msg-corpo">{corpo}</div>
+          </details>
+        ) : (
+          <div className="msg-corpo">{corpo}</div>
+        )}
+      </article>
+    </li>
+  );
+}
+
+function Historico({ eventos }: { eventos: Evento[] }) {
+  const ultimoRegistro = eventos.findLastIndex((e) => e.tipo === "registro");
+  const hoje = hojeSP();
+  const itens: React.ReactNode[] = [];
+  let dia = "";
+  eventos.forEach((e, i) => {
+    const d = hojeSP(new Date(e.criado_em));
+    if (d !== dia) {
+      dia = d;
+      itens.push(
+        <li key={`dia-${d}`} className="dia-sep">
+          <span>{diaBR(e.criado_em, hoje)}</span>
+        </li>,
+      );
+    }
+    itens.push(<Item key={e.id} e={e} recolher={e.tipo === "registro" && i !== ultimoRegistro && e.texto.length > LONGA} />);
+  });
+  return <ol className="historico">{itens}</ol>;
+}
+
+export function AgentesTarefa({
+  t,
+  eventos,
+  voltar,
+  specAprovada,
+}: {
+  t: Tarefa;
+  eventos: Evento[];
+  voltar: string;
+  specAprovada: boolean;
+}) {
   const etapa = t.etapa_agente ? ETAPAS_AGENTE[t.etapa_agente] : null;
   const fechada = ["concluida", "cancelada"].includes(t.status);
   const suaVez = etapa?.vez === "rafael";
+  const passouPeloTime = eventos.some((e) => e.tipo === "envio");
+  const mensagens = eventos.filter((e) => e.tipo !== "tecnico").length;
   return (
     <>
-      <section className="form agentes-tarefa">
+      <section className={`form agentes-tarefa${suaVez ? " sua-vez" : ""}`}>
         <div className="cabecalho-bloco">
           <h2>Time de agentes</h2>
           {etapa ? (
             <div className="badges">
-              <span className={`badge ${etapa.cor}`}>{etapa.nome}</span>
+              <span className={`badge forte ${etapa.cor}`}>{etapa.nome}</span>
               {t.agente && <span className="small muted">com {nomeAutor(t.agente)}</span>}
             </div>
           ) : (
-            <span className="badge mute">Fora do time</span>
+            <span className="badge mute">{t.status === "concluida" && passouPeloTime ? "Em produção" : "Fora do time"}</span>
           )}
         </div>
+
+        {(etapa || (t.status === "concluida" && passouPeloTime)) && <Trilha t={t} specAprovada={specAprovada} />}
+
+        {t.etapa_agente === "bloqueado" && (
+          <div className="faixa-travada">
+            <b>✋ Travada.</b> Os agentes pararam e precisam de uma resposta sua para continuar.
+          </div>
+        )}
 
         {!t.etapa_agente && !fechada && (
           <form action={acaoEnviarAgentes} className="form-limpo">
             <Ocultos id={t.id} voltar={voltar} />
             <p className="small muted">
-              Os agentes leem a descrição acima, escrevem uma spec e esperam sua aprovação antes de programar. Precisa de descrição e prazo.
+              Os agentes leem a descrição e os anexos, escrevem uma spec e esperam sua aprovação antes de programar. Precisa de descrição e prazo.
             </p>
             <label>
               Observação para os agentes (opcional)
@@ -114,52 +356,38 @@ export function AgentesTarefa({ t, eventos, voltar }: { t: Tarefa; eventos: Even
           <p className="small muted">Os agentes estão com a tarefa. Você acompanha o andamento no histórico abaixo.</p>
         )}
         {suaVez && (
-          <p className="small">
-            <a href="#sua-vez">{CHAMADA[t.etapa_agente!]}</a>
-          </p>
+          <a className="btn primario ir-sua-vez" href="#sua-vez">
+            ✋ {CHAMADA[t.etapa_agente!]} ↓
+          </a>
         )}
       </section>
 
-      <section className="form">
-        <h2>Histórico</h2>
-        {eventos.length === 0 ? (
-          <p className="small muted">Nada registrado ainda.</p>
-        ) : (
-          <ol className="historico">
-            {eventos.map((e) =>
-              e.tipo === "tecnico" ? (
-                <li key={e.id} className="evento ev-tecnico">
-                  <details>
-                    <summary className="small muted">
-                      Detalhes técnicos (para os agentes) · {nomeAutor(e.autor)} · {dataHoraBR(e.criado_em)}
-                    </summary>
-                    <div className="texto-evento">{e.texto}</div>
-                  </details>
-                </li>
-              ) : (
-                <li key={e.id} className={`evento ev-${e.tipo}`}>
-                  <div className="small muted">
-                    <strong>{nomeAutor(e.autor)}</strong> {TIPO_EVENTO[e.tipo] ?? e.tipo} · {dataHoraBR(e.criado_em)}
-                  </div>
-                  <TextoFormatado texto={e.texto} />
-                </li>
-              ),
-            )}
-          </ol>
-        )}
+      <section className="form bloco-historico">
+        <div className="cabecalho-bloco">
+          <h2>Histórico</h2>
+          {mensagens > 0 && (
+            <span className="small muted">
+              {mensagens} {mensagens === 1 ? "registro" : "registros"} · <a href="#sua-vez">ir para o fim ↓</a>
+            </span>
+          )}
+        </div>
+        {eventos.length === 0 ? <p className="small muted">Nada registrado ainda.</p> : <Historico eventos={eventos} />}
 
         <div id="sua-vez">
           {suaVez ? (
             <Decisao t={t} voltar={voltar} />
           ) : (
-            <form action={acaoComentarTarefa} className="form-limpo">
+            <form action={acaoComentarTarefa} className="form-limpo comentar">
               <Ocultos id={t.id} voltar={voltar} />
               <label>
                 Comentar
-                <textarea name="texto" rows={2} maxLength={20000} required />
+                <textarea name="texto" rows={2} maxLength={20000} placeholder="Escreva aqui. Para mostrar algo, anexe um print ou PDF." />
               </label>
+              <CampoAnexos rotulo="" compacto />
               <div className="acoes">
-                <button type="submit">Comentar</button>
+                <button type="submit" className="primario">
+                  Enviar comentário
+                </button>
               </div>
             </form>
           )}

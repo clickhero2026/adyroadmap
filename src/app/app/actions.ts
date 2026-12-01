@@ -20,7 +20,10 @@ import {
   marcarEntregue,
   salvarObjetivo,
   aprovarSpec,
+  anexarNaTarefa,
+  criarTarefaComAnexos,
   enviarParaAgentes,
+  excluirAnexo,
   pausarAgentes,
   pedirAjuste,
   registrarEvento,
@@ -46,15 +49,28 @@ async function tentar(destino: string, fn: () => Promise<unknown>) {
   voltar(destino);
 }
 
-const campos = (form: FormData) => Object.fromEntries(form.entries());
+const campos = (form: FormData) => Object.fromEntries([...form.entries()].filter(([k]) => k !== "anexos"));
+/** Arquivos escolhidos no campo de anexos (vem um item vazio quando nada foi escolhido). */
+const arquivos = (form: FormData) => form.getAll("anexos").filter((v): v is File => v instanceof File && v.size > 0);
 const destinoDe = (form: FormData, padrao: string) => {
   const d = String(form.get("_voltar") ?? "");
   return d.startsWith("/app") ? d : padrao;
 };
 
 export async function acaoCriarTarefa(form: FormData) {
+  const eu = await exigirAdmin();
   const { _voltar, ...d } = campos(form);
-  await tentar(destinoDe(form, "/app/tarefas"), () => criarTarefa(d));
+  const anexos = arquivos(form);
+  if (!anexos.length) return tentar(destinoDe(form, "/app/tarefas"), () => criarTarefa(d));
+  // Com anexo, abre a tarefa criada para conferir o que foi enviado.
+  let id = 0;
+  try {
+    id = await criarTarefaComAnexos(d, eu.nome, anexos);
+  } catch (e) {
+    if (e instanceof ErroValidacao) voltar(destinoDe(form, "/app/tarefas"), e.message);
+    throw e;
+  }
+  voltar(`/app/tarefas/${id}?voltar=${encodeURIComponent(destinoDe(form, "/app/tarefas"))}`);
 }
 
 export async function acaoMudarStatus(form: FormData) {
@@ -108,15 +124,15 @@ async function naTarefa(form: FormData, fn: (id: number, autor: string) => Promi
 }
 
 export async function acaoEnviarAgentes(form: FormData) {
-  await naTarefa(form, (id, autor) => enviarParaAgentes(id, autor, form.get("texto")));
+  await naTarefa(form, (id, autor) => enviarParaAgentes(id, autor, form.get("texto"), arquivos(form)));
 }
 
 export async function acaoAprovarSpec(form: FormData) {
-  await naTarefa(form, (id, autor) => aprovarSpec(id, autor, form.get("texto")));
+  await naTarefa(form, (id, autor) => aprovarSpec(id, autor, form.get("texto"), arquivos(form)));
 }
 
 export async function acaoPedirAjuste(form: FormData) {
-  await naTarefa(form, (id, autor) => pedirAjuste(id, autor, form.get("texto")));
+  await naTarefa(form, (id, autor) => pedirAjuste(id, autor, form.get("texto"), arquivos(form)));
 }
 
 export async function acaoTirarAgentes(form: FormData) {
@@ -124,7 +140,15 @@ export async function acaoTirarAgentes(form: FormData) {
 }
 
 export async function acaoComentarTarefa(form: FormData) {
-  await naTarefa(form, (id, autor) => registrarEvento(id, autor, "comentario", form.get("texto")));
+  await naTarefa(form, (id, autor) => registrarEvento(id, autor, "comentario", form.get("texto"), arquivos(form)));
+}
+
+export async function acaoAnexarNaTarefa(form: FormData) {
+  await naTarefa(form, (id, autor) => anexarNaTarefa(id, autor, arquivos(form)));
+}
+
+export async function acaoExcluirAnexo(form: FormData) {
+  await naTarefa(form, (id) => excluirAnexo(id, Number(form.get("anexo"))));
 }
 
 export async function acaoPausarAgentes(form: FormData) {

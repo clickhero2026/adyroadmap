@@ -1,11 +1,12 @@
 import { exigirAdmin } from "@/lib/auth";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { buscarTarefa, listarAreas, listarEventos, listarObjetivos } from "@/lib/dados";
+import { buscarTarefa, listarAnexos, listarAreas, listarEventos, listarObjetivos, specAprovada } from "@/lib/dados";
 import { PESOS, SITUACAO_TAREFA, STATUS_TAREFA, dataBR } from "@/lib/rotulos";
 import { EscolhaObjetivo } from "@/components/EscolhaObjetivo";
-import { AgentesTarefa } from "@/components/AgentesTarefa";
-import { acaoAutoSalvarTarefa, acaoExcluirTarefa } from "../../actions";
+import { AgentesTarefa, ListaAnexos } from "@/components/AgentesTarefa";
+import { CampoAnexos } from "@/components/CampoAnexos";
+import { acaoAnexarNaTarefa, acaoAutoSalvarTarefa, acaoExcluirTarefa } from "../../actions";
 import { FormAutoSalvar } from "@/components/FormAutoSalvar";
 
 export default async function EditarTarefa({
@@ -20,8 +21,17 @@ export default async function EditarTarefa({
   const { erro, voltar: v } = await searchParams;
   // Volta para o quadro (com o filtro que estava) ou para o objetivo de onde veio.
   const voltar = v && v.startsWith("/app/") ? v : "/app/tarefas";
-  const [t, objetivos, areas, eventos] = await Promise.all([buscarTarefa(id), listarObjetivos(), listarAreas(), listarEventos(id)]);
+  const [t, objetivos, areas, eventos, todosAnexos, aprovada] = await Promise.all([
+    buscarTarefa(id),
+    listarObjetivos(),
+    listarAreas(),
+    listarEventos(id),
+    listarAnexos(id),
+    specAprovada(id),
+  ]);
   if (!t) notFound();
+  // Os anexos das mensagens aparecem no histórico; aqui ficam só os da própria tarefa.
+  const anexos = todosAnexos.filter((a) => !a.evento_id);
   const sit = SITUACAO_TAREFA[t.situacao];
   return (
     <div className="wrap" style={{ maxWidth: 820 }}>
@@ -99,7 +109,22 @@ export default async function EditarTarefa({
           </div>
         )}
       </FormAutoSalvar>
-      <AgentesTarefa t={t} eventos={eventos} voltar={voltar} />
+      <section className="form bloco-anexos">
+        <div className="cabecalho-bloco">
+          <h2>Anexos{anexos.length > 0 && ` (${anexos.length})`}</h2>
+          <span className="small muted">Prints, fotos e PDFs que ajudam a explicar a tarefa. Os agentes também veem.</span>
+        </div>
+        <ListaAnexos anexos={anexos} remover={{ id: t.id, voltar }} />
+        <form action={acaoAnexarNaTarefa} className="form-limpo">
+          <input type="hidden" name="id" value={t.id} />
+          <input type="hidden" name="_voltar" value={voltar} />
+          <CampoAnexos rotulo="" compacto />
+          <div className="acoes">
+            <button type="submit">Anexar à tarefa</button>
+          </div>
+        </form>
+      </section>
+      <AgentesTarefa t={t} eventos={eventos} voltar={voltar} specAprovada={aprovada} />
       <form action={acaoExcluirTarefa}>
         <input type="hidden" name="id" value={t.id} />
         <input type="hidden" name="_voltar" value={voltar} />

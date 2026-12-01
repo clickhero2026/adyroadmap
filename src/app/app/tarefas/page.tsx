@@ -6,6 +6,7 @@ import { hojeSP, somarDias } from "@/lib/rotulos";
 import { QuadroTarefas } from "@/components/QuadroTarefas";
 import { EscolhaObjetivo } from "@/components/EscolhaObjetivo";
 import { acaoCriarTarefa } from "../actions";
+import { CampoAnexos } from "@/components/CampoAnexos";
 
 const COLUNAS = ["a_fazer", "fazendo", "em_validacao", "bloqueada", "concluida"] as const;
 
@@ -122,6 +123,11 @@ export default async function Tarefas({
               <input name="responsavel" defaultValue={eu.nome.split(" ")[0]} maxLength={100} />
             </label>
           </div>
+          <label>
+            Descrição e critérios de aceite (opcional)
+            <textarea name="descricao" rows={4} maxLength={10000} placeholder={"O que precisa ser feito e por quê.\n\nPronto quando:\n- ..."} />
+          </label>
+          <CampoAnexos rotulo="Anexos (opcional)" />
           <div className="acoes">
             <button className="primario" type="submit">
               Criar tarefa
