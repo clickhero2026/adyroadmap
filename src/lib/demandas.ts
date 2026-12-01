@@ -437,9 +437,23 @@ async function pendentesAlem(id: number) {
   return r.n;
 }
 
+/**
+ * Chave para comparar números do Brasil: sem o 55 e sem o 9 da frente do celular.
+ * O WhatsApp de muitos celulares antigos é registrado sem o 9 (55 11 8888-7777), e na tela a pessoa
+ * digita com o 9 e às vezes sem o 55; os três jeitos precisam bater.
+ */
+export function chaveNumero(numero: string) {
+  let d = numero.replace(/\D/g, "");
+  if (d.startsWith("55") && (d.length === 12 || d.length === 13)) d = d.slice(2);
+  if (d.length === 11 && d[2] === "9") d = d.slice(0, 2) + d.slice(3);
+  return d;
+}
+
 /** Quem pode mandar demandas: o próprio número conectado e os números liberados na tela. */
 function autorizado(cfg: ConfigDemandas, m: MensagemRecebida) {
-  return m.deMim || (!!m.numero && cfg.numeros.includes(m.numero));
+  if (m.deMim) return true;
+  const chave = m.numero ? chaveNumero(m.numero) : "";
+  return !!chave && cfg.numeros.some((n) => chaveNumero(n) === chave);
 }
 
 /** Áudio vira texto; imagem segue para a IA. Devolve uma resposta pronta quando não dá para seguir. */
@@ -479,7 +493,12 @@ async function lerMidia(m: MensagemRecebida): Promise<{ texto: string; imagem: I
 
 export async function receberMensagem(m: MensagemRecebida): Promise<Resposta> {
   const cfg = await configDemandas();
-  if (!cfg.ativo || !cfg.grupo_id || m.grupoId !== cfg.grupo_id || !autorizado(cfg, m)) return { resposta: null };
+  if (!cfg.ativo || !cfg.grupo_id || m.grupoId !== cfg.grupo_id) return { resposta: null };
+  if (!autorizado(cfg, m)) {
+    // Aparece nos logs do roadmap-web: ajuda a descobrir o número certo para liberar na tela.
+    console.warn(`[demandas] mensagem de número não liberado: ${m.numero || "(o WhatsApp não informou o número)"} (${m.autor})`);
+    return { resposta: null };
+  }
   if ((m.texto ?? "").trim().startsWith(PREFIXO)) return { resposta: null }; // mensagem do próprio robô
   const lido = await lerMidia(m);
   if ("resposta" in lido) return { resposta: lido.resposta };

@@ -191,6 +191,26 @@ test("mídia que não deu para baixar ou que não é lida, e ajuda", async () =>
   assert.match((await msg("ajuda")).resposta, /Como mandar uma demanda/);
 });
 
+test("número liberado bate com ou sem 55 e com ou sem o 9 do celular", async () => {
+  await dm.salvarConfigDemandas({ grupo_id: GRUPO, ativo: true, numeros: "11 98888-7777\n+55 21 3333-4444" });
+  const de = (numero) => msg("bug no calendário", { deMim: false, numero });
+  const aviso = console.warn;
+  const avisos = [];
+  console.warn = (t) => avisos.push(t);
+  try {
+    assert.match((await de("5511988887777")).resposta, /Nova tarefa/, "como foi digitado, com 55");
+    assert.match((await de("551188887777")).resposta, /Nova tarefa/, "WhatsApp antigo, sem o 9");
+    assert.match((await de("552133334444")).resposta, /Nova tarefa/, "fixo");
+    assert.equal((await de("5511977776666")).resposta, null, "outro número");
+    assert.equal((await de("")).resposta, null, "sem número");
+  } finally {
+    console.warn = aviso;
+  }
+  assert.match(avisos[0], /não liberado: 5511977776666/);
+  assert.equal(dm.chaveNumero("+55 (11) 98888-7777"), dm.chaveNumero("551188887777"));
+  assert.notEqual(dm.chaveNumero("5511988887777"), dm.chaveNumero("5521988887777"));
+});
+
 test("tipo por palavras", () => {
   assert.equal(dm.tipoPorPalavras("Não funciona o login"), "bug");
   assert.equal(dm.tipoPorPalavras("mudar o texto do botão"), "ajuste");

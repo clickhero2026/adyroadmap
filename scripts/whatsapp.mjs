@@ -321,6 +321,28 @@ async function baixarMidia(s, m, b) {
 
 const soNumero = (jid) => (jid ?? "").split("@")[0].split(":")[0].replace(/\D/g, "");
 
+/**
+ * Número de telefone de quem mandou. Em grupo o WhatsApp costuma mandar o autor como LID (id interno, "...@lid");
+ * o telefone vem em participantAlt, ou é buscado no mapa de LIDs da sessão.
+ */
+async function numeroDoAutor(s, m) {
+  if (m.key.fromMe) return soNumero(s.user?.id);
+  const k = m.key;
+  const pn = [k.participant, k.participantAlt, k.participantPn].find((j) => j?.endsWith("@s.whatsapp.net"));
+  if (pn) return soNumero(pn);
+  const lid = [k.participant, k.participantAlt].find((j) => j?.endsWith("@lid"));
+  if (lid) {
+    try {
+      const achado = await s.signalRepository?.lidMapping?.getPNForLID(lid);
+      if (achado) return soNumero(achado);
+    } catch (e) {
+      log("não consegui achar o número do LID", lid, e.message);
+    }
+    log("autor sem número de telefone (só LID)", lid);
+  }
+  return "";
+}
+
 async function tratarMensagem(s, m) {
   const jid = m.key?.remoteJid;
   if (!jid || !m.key.id || enviadasPeloRobo.has(m.key.id)) return;
@@ -333,9 +355,7 @@ async function tratarMensagem(s, m) {
   const [nova] = await sql`INSERT INTO whatsapp_recebidas (msg_id) VALUES (${m.key.id}) ON CONFLICT DO NOTHING RETURNING msg_id`;
   if (!nova) return;
 
-  // Em grupo o autor pode vir como LID (id interno); o número de telefone fica em participantAlt.
-  const participante = [m.key.participant, m.key.participantAlt].find((j) => j?.endsWith("@s.whatsapp.net"));
-  const numero = m.key.fromMe ? soNumero(s.user?.id) : soNumero(participante);
+  const numero = await numeroDoAutor(s, m);
   const arquivo = c.baixar ? await baixarMidia(s, m, c.baixar) : null;
   const r = await fetch(`http://127.0.0.1:${PORTA_APP}/api/interno/demanda`, {
     method: "POST",
