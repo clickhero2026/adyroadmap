@@ -50,6 +50,13 @@ async function apagar(chave) {
   await sql`DELETE FROM whatsapp_auth WHERE chave = ${chave}`;
 }
 
+/**
+ * Há sessão salva (o QR já foi lido)? O Baileys só marca creds.registered no login por código de pareamento;
+ * no login por QR fica false para sempre, e o worker não reconectava depois de um deploy ou reinício.
+ * O "me" (número conectado) é gravado nos dois jeitos.
+ */
+const sessaoSalva = (creds) => !!(creds?.registered || creds?.me?.id);
+
 async function estadoAuth() {
   const creds = (await ler("creds")) || initAuthCreds();
   return {
@@ -80,7 +87,7 @@ async function estadoAuth() {
       },
     },
     salvar: () => gravar("creds", creds),
-    registrado: !!creds.registered,
+    registrado: sessaoSalva(creds),
   };
 }
 
@@ -429,7 +436,7 @@ http
 // ---------- início ----------
 
 // Só reconecta sozinho se já houve leitura do QR (sessão registrada).
-if ((await ler("creds"))?.registered) {
+if (sessaoSalva(await ler("creds"))) {
   await conectar().catch((e) => log("erro ao conectar", e.message));
 } else {
   await marcar({ status: "desconectado", qr: null });
