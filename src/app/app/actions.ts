@@ -251,7 +251,6 @@ export async function acaoDemandasSalvar(form: FormData) {
       grupo_id: String(form.get("demandas_grupo_id") ?? ""),
       ativo: form.get("demandas_ativo") === "on",
       numeros: String(form.get("demandas_numeros") ?? ""),
-      objetivo_id: Number(form.get("demandas_objetivo_id")) || null,
     }),
   );
 }

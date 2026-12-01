@@ -43,20 +43,17 @@ export type ConfigDemandas = {
   grupo_nome: string | null;
   ativo: boolean;
   numeros: string[];
-  objetivo_id: number | null;
 };
 
 export async function configDemandas(): Promise<ConfigDemandas> {
-  const [c] = await db()<{ g: string | null; n: string | null; a: boolean; nums: string; o: number | null }[]>`
-    SELECT demandas_grupo_id AS g, demandas_grupo_nome AS n, demandas_ativo AS a, demandas_numeros AS nums,
-      demandas_objetivo_id AS o
+  const [c] = await db()<{ g: string | null; n: string | null; a: boolean; nums: string }[]>`
+    SELECT demandas_grupo_id AS g, demandas_grupo_nome AS n, demandas_ativo AS a, demandas_numeros AS nums
     FROM whatsapp WHERE id = 1`;
   return {
     grupo_id: c?.g ?? null,
     grupo_nome: c?.n ?? null,
     ativo: !!c?.a,
     numeros: (c?.nums ?? "").split("\n").filter(Boolean),
-    objetivo_id: c?.o ?? null,
   };
 }
 
@@ -72,20 +69,14 @@ export function normalizarNumeros(texto: string) {
   ];
 }
 
-export async function salvarConfigDemandas(d: { grupo_id: string; ativo: boolean; numeros: string; objetivo_id: number | null }) {
+export async function salvarConfigDemandas(d: { grupo_id: string; ativo: boolean; numeros: string }) {
   const sql = db();
   const [w] = await sql<{ grupos: { id: string; nome: string }[] }[]>`SELECT grupos FROM whatsapp WHERE id = 1`;
   const grupo = (w?.grupos ?? []).find((g) => g.id === d.grupo_id) ?? null;
-  let objetivo: number | null = null;
-  if (d.objetivo_id) {
-    const [o] = await sql`SELECT id FROM objetivos WHERE id = ${d.objetivo_id}`;
-    objetivo = o ? d.objetivo_id : null;
-  }
   if (d.ativo && !grupo) throw new ErroValidacao("Escolha o grupo de demandas");
-  if (d.ativo && !objetivo) throw new ErroValidacao("Escolha o objetivo de reserva");
   await sql`UPDATE whatsapp SET demandas_grupo_id = ${grupo?.id ?? null}, demandas_grupo_nome = ${grupo?.nome ?? null},
-    demandas_ativo = ${d.ativo}, demandas_numeros = ${normalizarNumeros(d.numeros).join("\n")},
-    demandas_objetivo_id = ${objetivo}, atualizado_em = now() WHERE id = 1`;
+    demandas_ativo = ${d.ativo}, demandas_numeros = ${normalizarNumeros(d.numeros).join("\n")}, atualizado_em = now()
+    WHERE id = 1`;
 }
 
 export async function ultimasDemandas(n = 10) {
@@ -105,7 +96,7 @@ export type EntradaIA = {
 export type SaidaIA = Partial<Proposta> & { acao?: "nova" | "ajuste" };
 export type LeitorIA = (e: EntradaIA) => Promise<SaidaIA>;
 
-/** Sem chave da Anthropic: monta a tarefa com regras simples (título = começo do texto). */
+/** Leitura por regras simples (título = começo do texto, objetivo em aberto). Usada nos testes. */
 export const leitorSimples: LeitorIA = async ({ texto, aberta }) => {
   if (aberta) {
     // Sem IA não dá para reescrever: o ajuste entra no fim da descrição.
@@ -133,7 +124,10 @@ const SCHEMA_PROPOSTA = {
     },
     titulo: { type: "string", description: "Título curto da tarefa (até 80 caracteres), começando com verbo" },
     tipo: { type: "string", enum: ["funcao", "bug", "ajuste"], description: "funcao = algo novo; bug = algo quebrado; ajuste = mudar algo que já existe" },
-    objetivo_id: { type: "integer", description: "id do objetivo da lista que mais combina; 0 se nenhum combinar com segurança" },
+    objetivo_id: {
+      type: "integer",
+      description: "id do objetivo da lista que mais combina com o pedido. Use 0 só se nenhum tiver relação; aí o robô pergunta ao Rafael.",
+    },
     peso: { type: "integer", enum: [1, 2, 3], description: "Tamanho: 1 pequeno (horas), 2 médio (1 a 3 dias), 3 grande (mais que isso)" },
     descricao: {
       type: "string",
@@ -223,14 +217,14 @@ let leitorDeTeste: LeitorIA | null = null;
 export function usarLeitor(l: LeitorIA | null) {
   leitorDeTeste = l;
 }
-function leitor(): LeitorIA {
+function leitor(): LeitorIA | null {
   if (leitorDeTeste) return leitorDeTeste;
   const ia = iaConfigurada();
-  return ia === "openrouter" ? leitorOpenRouter : ia === "anthropic" ? leitorClaude : leitorSimples;
+  return ia === "openrouter" ? leitorOpenRouter : ia === "anthropic" ? leitorClaude : null;
 }
 
-/** Corrige o que veio da IA: campos faltando, objetivo inexistente, tamanho fora de 1 a 3. */
-function arrumar(s: SaidaIA, base: Proposta | null, texto: string, objetivos: ObjetivoResumo[], reserva: number): Proposta {
+/** Corrige o que veio da IA: campos faltando, objetivo inexistente (vira 0 = a definir), tamanho fora de 1 a 3. */
+function arrumar(s: SaidaIA, base: Proposta | null, texto: string, objetivos: ObjetivoResumo[]): Proposta {
   const ids = new Set(objetivos.map((o) => o.id));
   const titulo = String(s.titulo ?? base?.titulo ?? "").trim().slice(0, 300) || texto.slice(0, 120);
   const tipo: TipoDemanda = (["funcao", "bug", "ajuste"] as const).includes(s.tipo as TipoDemanda)
@@ -241,7 +235,7 @@ function arrumar(s: SaidaIA, base: Proposta | null, texto: string, objetivos: Ob
   return {
     titulo,
     tipo,
-    objetivo_id: ids.has(objetivo) ? objetivo : base && ids.has(base.objetivo_id) ? base.objetivo_id : reserva,
+    objetivo_id: ids.has(objetivo) ? objetivo : base && ids.has(base.objetivo_id) ? base.objetivo_id : 0,
     peso: [1, 2, 3].includes(peso) ? peso : (base?.peso ?? 2),
     descricao: String(s.descricao ?? base?.descricao ?? texto).trim().slice(0, 10000) || texto,
   };
@@ -273,7 +267,7 @@ export function textoProposta(p: Proposta, objetivo: ObjetivoResumo | undefined,
     "",
     `*${p.titulo}*`,
     `${NOME_TIPO[p.tipo]} · tamanho ${NOME_PESO[p.peso]}`,
-    `Objetivo: ${objetivo ? `${objetivo.nome} (${objetivo.area_nome})` : "?"}`,
+    objetivo ? `Objetivo: ${objetivo.nome} (${objetivo.area_nome})` : "Objetivo: *ainda não sei*. Diga em qual área ou objetivo isso entra.",
     "",
     p.descricao,
     "",
@@ -347,23 +341,22 @@ export async function receberMensagem(m: MensagemRecebida): Promise<Resposta> {
   }
 
   // Texto livre: ajuste do pedido em aberto ou pedido novo.
+  const l = leitor();
+  if (!l) return { resposta: `${PREFIXO} A IA não está configurada no painel, então ainda não consigo ler pedidos.` };
   const objetivos = await objetivosAtivos();
-  const reserva = cfg.objetivo_id ?? objetivos[0]?.id;
-  if (!reserva) return { resposta: `${PREFIXO} Não há objetivo no painel para receber a tarefa. Cadastre um objetivo primeiro.` };
   const aberta = demanda && demanda.status === "pendente" ? demanda : null;
   const emAberto = aberta ? { pedido: aberta.pedido, proposta: aberta.proposta } : null;
-  // Sem IA não dá para saber se texto solto é ajuste: só vale como ajuste quando cita o pedido.
-  const l = leitor();
+  // Na leitura por regras não dá para saber se texto solto é ajuste: só vale como ajuste quando cita o pedido.
   let saida: SaidaIA;
   try {
     saida = await l({ texto, objetivos, aberta: l === leitorSimples && !citada ? null : emAberto });
   } catch (e) {
     console.error("[demandas] falha ao ler o pedido com a IA:", (e as Error).message);
-    saida = await leitorSimples({ texto, objetivos, aberta: citada ? emAberto : null });
+    return { resposta: `${PREFIXO} Não consegui ler o pedido agora (a IA não respondeu). Mande de novo em alguns minutos.` };
   }
   // Mensagem citando o pedido é sempre ajuste dele.
   const ajuste = !!aberta && (citada || saida.acao === "ajuste");
-  const proposta = arrumar(saida, ajuste ? aberta!.proposta : null, texto, objetivos, reserva);
+  const proposta = arrumar(saida, ajuste ? aberta!.proposta : null, texto, objetivos);
   const objetivo = objetivos.find((o) => o.id === proposta.objetivo_id);
   const sql = db();
   let id: number;
@@ -381,6 +374,9 @@ export async function receberMensagem(m: MensagemRecebida): Promise<Resposta> {
 
 async function criar(d: Demanda, autor: string): Promise<Resposta> {
   const p = d.proposta;
+  if (!p.objetivo_id) {
+    return { resposta: `${PREFIXO} Antes de criar, me diga em qual área ou objetivo essa tarefa entra.` };
+  }
   const descricao = `${p.descricao}\n\n**Tipo:** ${NOME_TIPO[p.tipo] ?? p.tipo}`;
   let tarefaId: number;
   try {

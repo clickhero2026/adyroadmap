@@ -1,7 +1,7 @@
 // Conexão do WhatsApp e resumo automático para o grupo dos diretores (só admin).
 import { AbasConfiguracoes } from "@/components/Nav";
 import { exigirAdmin } from "@/lib/auth";
-import { listarObjetivos, resumoRoadmap } from "@/lib/dados";
+import { resumoRoadmap } from "@/lib/dados";
 import { configDemandas, iaConfigurada, NOME_TIPO, ultimasDemandas } from "@/lib/demandas";
 import { textoWhatsApp } from "@/lib/resumo";
 import { dataBR, hojeSP, somarDias } from "@/lib/rotulos";
@@ -28,14 +28,13 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
   await exigirAdmin();
   const { erro, ok } = await searchParams;
   const hoje = hojeSP();
-  const [e, envios, proximo, desde, dem, demandas, objetivos] = await Promise.all([
+  const [e, envios, proximo, desde, dem, demandas] = await Promise.all([
     estadoWhatsApp(),
     ultimosEnvios(),
     proximoEnvio(),
     desdeProximo(),
     configDemandas(),
     ultimasDemandas(),
-    listarObjetivos(),
   ]);
   const temIA = !!iaConfigurada();
   const previa = textoWhatsApp(await resumoRoadmap(desde), hoje);
@@ -173,8 +172,8 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
           </p>
           {!temIA && (
             <div className="erro" style={{ marginBottom: 12 }}>
-              Sem a chave da IA, a tarefa usa o começo do texto como título e cai no objetivo de reserva. Para o robô entender
-              o pedido, coloque OPENROUTER_API_KEY nas variáveis do roadmap-web no Easypanel.
+              A IA não está configurada, então o robô não consegue ler os pedidos. Coloque OPENROUTER_API_KEY nas variáveis
+              do roadmap-web no Easypanel.
             </div>
           )}
           <form action={acaoDemandasSalvar} className="form" style={{ padding: 0, border: 0 }}>
@@ -190,25 +189,14 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
                   ))}
                 </select>
               </label>
-              <label>
-                Objetivo de reserva
-                <select name="demandas_objetivo_id" defaultValue={dem.objetivo_id ?? ""}>
-                  <option value="">Escolha o objetivo…</option>
-                  {objetivos.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.area_nome} · {o.nome}
-                    </option>
-                  ))}
-                </select>
-              </label>
             </div>
             <p className="small muted" style={{ margin: "0 0 8px" }}>
-              Use um grupo só para isso, diferente do grupo dos diretores. O objetivo de reserva recebe o pedido quando o
-              robô não souber onde ele se encaixa.
+              Use um grupo só para isso, diferente do grupo dos diretores. O robô escolhe sozinho o objetivo de cada tarefa;
+              se não souber, ele pergunta no grupo.
             </p>
             <label>
               Outros números que podem mandar demandas (um por linha, com DDD)
-              <textarea name="demandas_numeros" rows={3} defaultValue={dem.numeros.join("\n")} placeholder="5511999990000" />
+              <textarea name="demandas_numeros" rows={3} defaultValue={dem.numeros.join("\n")} placeholder="Ex.: 5511988887777 (deixe vazio se só você vai mandar)" />
             </label>
             <p className="small muted" style={{ margin: "0 0 8px" }}>
               Você (+{e.numero}) sempre pode. Mensagens de quem não está na lista são ignoradas.
