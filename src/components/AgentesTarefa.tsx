@@ -132,9 +132,9 @@ function Trilha({ t, specAprovada }: { t: Tarefa; specAprovada: boolean }) {
 const CHAMADA: Record<string, string> = {
   aguardando_ok: "A spec está pronta. Leia o histórico e, no final, aprove ou peça ajuste.",
   pronto_validar:
-    "O PR para a homologação está pronto. Veja o resumo no histórico e faça o merge do PR: a mudança sobe na homologação e a tarefa passa sozinha para Testar.",
+    "O PR para a homologação está pronto. Faça o merge do PR para a mudança subir na homologação e teste lá. Se estiver certo, use Aprovado, enviar para produção.",
   em_homologacao:
-    "A mudança já está na homologação. Teste lá. Se estiver certo, use Mandar para produção: um agente abre o PR para produção só com esta mudança.",
+    "A mudança já está na homologação. Teste lá. Se estiver certo, use Aprovado, enviar para produção: um agente abre o PR para produção só com esta mudança.",
   pronto_producao:
     "O PR para produção está pronto, só com esta mudança. Abra e faça o merge. Depois do merge, a tarefa pede para você conferir em produção.",
   conferir_producao:
@@ -179,9 +179,9 @@ function Decisao({ t, voltar }: { t: Tarefa; voltar: string }) {
             ✅ Confirmar e concluir
           </button>
         )}
-        {t.etapa_agente === "em_homologacao" && (
+        {(t.etapa_agente === "em_homologacao" || t.etapa_agente === "pronto_validar") && (
           <button className="primario" type="submit" formAction={acaoMandarProducao}>
-            🚀 Mandar para produção
+            ✅ Aprovado, enviar para produção
           </button>
         )}
         <button className={["aguardando_ok", "em_homologacao", "pronto_validar", "pronto_producao", "conferir_producao"].includes(t.etapa_agente!) ? "" : "primario"} type="submit" formAction={acaoPedirAjuste}>
@@ -189,7 +189,9 @@ function Decisao({ t, voltar }: { t: Tarefa; voltar: string }) {
         </button>
       </div>
       {t.etapa_agente === "pronto_validar" && (
-        <p className="small muted">Não precisa mudar o status: o painel percebe o merge sozinho em até 10 minutos.</p>
+        <p className="small muted">
+          Use Aprovado só depois do merge na homologação e do seu teste. Se o PR ainda não tiver entrado na homologação, o agente avisa e não abre nada.
+        </p>
       )}
     </form>
   );
@@ -366,7 +368,7 @@ export function AgentesTarefa({
             </p>
             <div className="acoes">
               <button className="primario" type="submit">
-                🚀 Mandar para produção
+                ✅ Aprovado, enviar para produção
               </button>
             </div>
           </form>
