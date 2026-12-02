@@ -122,6 +122,91 @@ test("agente não grava etapas do Rafael nem mexe em tarefa fora do time", async
   await rejeita(d.etapaPeloAgente(id, { etapa: "na_fila" }), /Etapa inválida/);
 });
 
+async function ateHomologacao() {
+  const id = await novaTarefa();
+  await d.enviarParaAgentes(id, "Rafael");
+  await d.etapaPeloAgente(id, { etapa: "aguardando_ok" });
+  await d.aprovarSpec(id, "Rafael");
+  await d.etapaPeloAgente(id, { etapa: "pronto_validar", link: "https://github.com/o/r/pull/10" });
+  return id;
+}
+
+test("caminho até produção: merge na hmg, Rafael manda para produção, PR da dev e publicação", async () => {
+  const id = await ateHomologacao();
+  assert.ok((await d.prsParaAcompanhar()).some((x) => x.id === id && x.etapa_agente === "pronto_validar"));
+  // Sem o Rafael mandar, o agente não abre produção, e não se manda para produção antes do merge na hmg.
+  await rejeita(d.mandarParaProducao(id, "Rafael"), /não está pronta na homologação/);
+  await rejeita(d.situacaoDoPr(id, { situacao: "mergeado", base: "dev" }), /hmg/);
+
+  await d.situacaoDoPr(id, { situacao: "mergeado", base: "hmg" });
+  let t = await d.buscarTarefa(id);
+  assert.equal(t.etapa_agente, "em_homologacao");
+  assert.equal(t.status, "em_validacao");
+  assert.ok(!(await d.prsParaAcompanhar()).some((x) => x.id === id), "na homologação não há PR para acompanhar");
+  assert.ok(!(await d.filaDosAgentes()).tarefas.some((x) => x.id === id), "testar é vez do Rafael");
+
+  await d.mandarParaProducao(id, "Rafael");
+  t = await d.buscarTarefa(id);
+  assert.equal(t.etapa_agente, "para_producao");
+  assert.ok((await d.filaDosAgentes()).tarefas.some((x) => x.id === id), "agente de produção pega da fila");
+  const ev = (await d.listarEventos(id)).at(-1);
+  assert.equal(ev.tipo, "producao");
+  assert.match(ev.texto, /pull\/10/, "o link da hmg fica no histórico");
+
+  // No caminho de produção o agente só devolve o PR da dev ou trava.
+  await rejeita(d.etapaPeloAgente(id, { etapa: "codando" }), /indo para produção/);
+  await rejeita(d.etapaPeloAgente(id, { etapa: "pronto_producao" }), /link do PR/);
+  await d.etapaPeloAgente(id, { etapa: "pronto_producao", link: "https://github.com/o/r/pull/11", texto: "PR de produção" });
+  t = await d.buscarTarefa(id);
+  assert.equal(t.link, "https://github.com/o/r/pull/11");
+  await rejeita(d.situacaoDoPr(id, { situacao: "mergeado", base: "hmg" }), /dev/);
+
+  await d.situacaoDoPr(id, { situacao: "mergeado", base: "dev" });
+  t = await d.buscarTarefa(id);
+  assert.equal(t.status, "concluida");
+  assert.equal(t.etapa_agente, null);
+  assert.equal((await d.listarEventos(id)).at(-1).tipo, "publicado");
+  const time = await d.painelDoTime();
+  assert.ok(time.tarefas.some((x) => x.id === id), "publicada aparece em Em produção");
+});
+
+test("agente não abre produção sozinho; travada no caminho de produção volta para produção", async () => {
+  const id = await ateHomologacao();
+  await d.situacaoDoPr(id, { situacao: "mergeado", base: "hmg" });
+  await d.pedirAjuste(id, "Rafael", "O botão ficou torto");
+  assert.equal((await d.buscarTarefa(id)).etapa_agente, "ajuste", "ajuste depois de testar volta para o código");
+  await rejeita(d.etapaPeloAgente(id, { etapa: "pronto_producao", link: "https://github.com/o/r/pull/12" }), /não mandou/);
+  await d.etapaPeloAgente(id, { etapa: "pronto_validar", link: "https://github.com/o/r/pull/13" });
+  await d.situacaoDoPr(id, { situacao: "mergeado", base: "hmg" });
+  await d.mandarParaProducao(id, "Rafael");
+  await d.etapaPeloAgente(id, { etapa: "bloqueado", texto: "Depende de outra mudança que só está na homologação" });
+  await d.pedirAjuste(id, "Rafael", "Leve as duas");
+  assert.equal((await d.buscarTarefa(id)).etapa_agente, "para_producao");
+  await d.etapaPeloAgente(id, { etapa: "pronto_producao", link: "https://github.com/o/r/pull/14" });
+  // PR de produção fechado sem merge: volta para a homologação, para mandar de novo quando quiser.
+  await d.situacaoDoPr(id, { situacao: "fechado", base: "dev" });
+  assert.equal((await d.buscarTarefa(id)).etapa_agente, "em_homologacao");
+  // PR da hmg fechado sem merge trava a tarefa.
+  const outra = await ateHomologacao();
+  await d.situacaoDoPr(outra, { situacao: "fechado", base: "hmg" });
+  assert.equal((await d.buscarTarefa(outra)).etapa_agente, "bloqueado");
+  await rejeita(d.situacaoDoPr(outra, { situacao: "mergeado", base: "hmg" }), /não está esperando merge/);
+});
+
+test("tarefa concluída que ficou só na hmg pode ir para produção pelo link do PR", async () => {
+  const semLink = await novaTarefa();
+  await rejeita(d.mandarParaProducao(semLink, "Rafael"), /link do PR/);
+  const id = await novaTarefa({ link: "https://github.com/o/r/pull/20" });
+  await d.atualizarTarefa(id, { status: "concluida" });
+  await d.mandarParaProducao(id, "Rafael", "Estava só na homologação");
+  const t = await d.buscarTarefa(id);
+  assert.equal(t.etapa_agente, "para_producao");
+  assert.equal(t.status, "em_validacao", "volta a Em validação até entrar em produção");
+  assert.equal(t.concluida_em, null);
+  await d.etapaPeloAgente(id, { etapa: "pronto_producao", link: "https://github.com/o/r/pull/21" });
+  assert.equal((await d.buscarTarefa(id)).etapa_agente, "pronto_producao");
+});
+
 test("banco recusa etapa desconhecida", async () => {
   const id = await novaTarefa();
   await assert.rejects(sql`UPDATE tarefas SET etapa_agente = 'qualquer' WHERE id = ${id}`, /tarefas_etapa_agente_valida/);

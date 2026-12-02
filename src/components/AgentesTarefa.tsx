@@ -22,6 +22,7 @@ import {
   acaoComentarTarefa,
   acaoEnviarAgentes,
   acaoExcluirAnexo,
+  acaoMandarProducao,
   acaoPedirAjuste,
   acaoTirarAgentes,
 } from "@/app/app/actions";
@@ -39,6 +40,8 @@ const MARCO: Record<string, { frase: string; icone: string; cor: string; padrao:
   envio: { frase: "enviou a tarefa para os agentes", icone: "📤", cor: "ok", padrao: "Enviada para os agentes" },
   aprovacao: { frase: "aprovou a spec", icone: "✅", cor: "done", padrao: "Spec aprovada" },
   retirada: { frase: "tirou a tarefa dos agentes", icone: "↩️", cor: "mute", padrao: "Tirada dos agentes" },
+  producao: { frase: "testou na homologação e mandou para produção", icone: "🚀", cor: "ok", padrao: "Testado na homologação. Mandar para produção" },
+  publicado: { frase: "confirmou: está em produção", icone: "✅", cor: "done", padrao: "" },
 };
 
 // Mensagens longas e antigas dos agentes começam fechadas; a última fica sempre aberta.
@@ -127,7 +130,12 @@ function Trilha({ t, specAprovada }: { t: Tarefa; specAprovada: boolean }) {
 
 const CHAMADA: Record<string, string> = {
   aguardando_ok: "A spec está pronta. Leia o histórico e, no final, aprove ou peça ajuste.",
-  pronto_validar: "O PR está pronto. Veja o resumo no histórico, teste na homologação e faça o merge, ou peça ajuste no final.",
+  pronto_validar:
+    "O PR para a homologação está pronto. Veja o resumo no histórico e faça o merge do PR: a mudança sobe na homologação e a tarefa passa sozinha para Testar.",
+  em_homologacao:
+    "A mudança já está na homologação. Teste lá. Se estiver certo, use Mandar para produção: um agente abre o PR para produção só com esta mudança.",
+  pronto_producao:
+    "O PR para produção está pronto, só com esta mudança. Abra e faça o merge. A tarefa fica Concluída sozinha quando o merge entrar.",
   bloqueado: "Os agentes precisam de você. A pergunta está no fim do histórico; responda logo abaixo dela.",
 };
 
@@ -145,10 +153,10 @@ function Decisao({ t, voltar }: { t: Tarefa; voltar: string }) {
           <p className="small muted">{CHAMADA[t.etapa_agente!]}</p>
         </div>
       </div>
-      {t.etapa_agente === "pronto_validar" && t.link && (
+      {(t.etapa_agente === "pronto_validar" || t.etapa_agente === "pronto_producao") && t.link && (
         <div className="acoes">
-          <a className="btn" href={t.link} target="_blank" rel="noreferrer">
-            Abrir o PR ↗
+          <a className="btn primario" href={t.link} target="_blank" rel="noreferrer">
+            {t.etapa_agente === "pronto_producao" ? "Abrir o PR de produção ↗" : "Abrir o PR da homologação ↗"}
           </a>
         </div>
       )}
@@ -163,12 +171,17 @@ function Decisao({ t, voltar }: { t: Tarefa; voltar: string }) {
             Aprovar spec
           </button>
         )}
-        <button className={t.etapa_agente === "aguardando_ok" ? "" : "primario"} type="submit" formAction={acaoPedirAjuste}>
+        {t.etapa_agente === "em_homologacao" && (
+          <button className="primario" type="submit" formAction={acaoMandarProducao}>
+            🚀 Mandar para produção
+          </button>
+        )}
+        <button className={["aguardando_ok", "em_homologacao", "pronto_validar", "pronto_producao"].includes(t.etapa_agente!) ? "" : "primario"} type="submit" formAction={acaoPedirAjuste}>
           {bloqueado ? "Responder" : "Pedir ajuste"}
         </button>
       </div>
       {t.etapa_agente === "pronto_validar" && (
-        <p className="small muted">Depois do merge, mude o status da tarefa para Concluída. Ela vai para Em produção sozinha.</p>
+        <p className="small muted">Não precisa mudar o status: o painel percebe o merge sozinho em até 10 minutos.</p>
       )}
     </form>
   );
@@ -309,6 +322,9 @@ export function AgentesTarefa({
   const fechada = ["concluida", "cancelada"].includes(t.status);
   const suaVez = etapa?.vez === "rafael";
   const passouPeloTime = eventos.some((e) => e.tipo === "envio");
+  const publicada = eventos.some((e) => e.tipo === "publicado");
+  // Fora do time, com PR e sem confirmação de produção: pode ter ficado só na homologação.
+  const podeIrParaProducao = !t.etapa_agente && t.status !== "cancelada" && !publicada && /^https:\/\/github\.com\/.+\/pull\/\d+/.test(t.link ?? "");
   const mensagens = eventos.filter((e) => e.tipo !== "tecnico").length;
   return (
     <>
@@ -321,16 +337,31 @@ export function AgentesTarefa({
               {t.agente && <span className="small muted">com {nomeAutor(t.agente)}</span>}
             </div>
           ) : (
-            <span className="badge mute">{t.status === "concluida" && passouPeloTime ? "Em produção" : "Fora do time"}</span>
+            <span className="badge mute">{publicada && t.status === "concluida" ? "Em produção" : t.status === "concluida" && passouPeloTime ? "Concluída" : "Fora do time"}</span>
           )}
         </div>
 
-        {(etapa || (t.status === "concluida" && passouPeloTime)) && <Trilha t={t} specAprovada={specAprovada} />}
+        {(etapa || (t.status === "concluida" && publicada)) && <Trilha t={t} specAprovada={specAprovada} />}
 
         {t.etapa_agente === "bloqueado" && (
           <div className="faixa-travada">
             <b>✋ Travada.</b> Os agentes pararam e precisam de uma resposta sua para continuar.
           </div>
+        )}
+
+        {podeIrParaProducao && (
+          <form action={acaoMandarProducao} className="form-limpo">
+            <Ocultos id={t.id} voltar={voltar} />
+            <p className="small muted">
+              Esta tarefa tem um PR, mas o painel não tem confirmação de que ela chegou à produção. Se a mudança já está na
+              homologação e você testou, um agente abre o PR para produção só com ela. Você só aprova esse PR.
+            </p>
+            <div className="acoes">
+              <button className="primario" type="submit">
+                🚀 Mandar para produção
+              </button>
+            </div>
+          </form>
         )}
 
         {!t.etapa_agente && !fechada && (

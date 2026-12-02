@@ -20,6 +20,7 @@ import {
   marcarEntregue,
   salvarObjetivo,
   aprovarSpec,
+  mandarParaProducao,
   anexarNaTarefa,
   criarTarefaComAnexos,
   enviarParaAgentes,
@@ -129,6 +130,10 @@ export async function acaoEnviarAgentes(form: FormData) {
 
 export async function acaoAprovarSpec(form: FormData) {
   await naTarefa(form, (id, autor) => aprovarSpec(id, autor, form.get("texto"), arquivos(form)));
+}
+
+export async function acaoMandarProducao(form: FormData) {
+  await naTarefa(form, (id, autor) => mandarParaProducao(id, autor, form.get("texto"), arquivos(form)));
 }
 
 export async function acaoPedirAjuste(form: FormData) {
