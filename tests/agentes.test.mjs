@@ -288,3 +288,17 @@ test("detalhes técnicos entram no histórico com tipo próprio", async () => {
   const [ev] = await d.listarEventos(id);
   assert.equal(ev.tipo, "tecnico");
 });
+
+test("quadro do Time: cada coluna é só vez do Rafael ou só vez dos agentes", async () => {
+  const r = await import("../src/lib/rotulos.ts");
+  for (const [etapa, info] of Object.entries(r.ETAPAS_AGENTE)) {
+    if (etapa === "bloqueado") continue; // fica na faixa vermelha, fora das colunas
+    for (const aprovada of [false, true]) {
+      const chave = r.colunaDoFluxo({ etapa_agente: etapa, status: "fazendo" }, aprovada);
+      const coluna = r.FLUXO_AGENTES.find((c) => c.chave === chave);
+      assert.ok(coluna, `etapa ${etapa} sem coluna`);
+      assert.equal(coluna.humano, info.vez === "rafael", `${etapa} está na coluna ${chave}`);
+    }
+  }
+  assert.equal(r.colunaDoFluxo({ etapa_agente: "para_producao", status: "em_validacao" }, true), "preparar");
+});

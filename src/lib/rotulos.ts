@@ -190,7 +190,8 @@ export const FLUXO_AGENTES = [
   { chave: "codigo", nome: "Programando", dica: "Os agentes estão fazendo", humano: false },
   { chave: "revisao", nome: "Em revisão", dica: "O revisor confere e testa", humano: false },
   { chave: "homologacao", nome: "Testar na homologação", dica: "Sua vez: merge na homologação, teste e mande para produção", humano: true },
-  { chave: "publicar", nome: "Aprovar produção", dica: "Um agente monta o PR só com esta mudança; você faz o merge", humano: true },
+  { chave: "preparar", nome: "Preparando produção", dica: "Um agente monta o PR só com esta mudança", humano: false },
+  { chave: "publicar", nome: "Aprovar produção", dica: "Sua vez: faça o merge do PR de produção", humano: true },
   { chave: "conferir", nome: "Conferir em produção", dica: "Sua vez: veja no app de verdade e confirme", humano: true },
   { chave: "producao", nome: "Em produção", dica: "Conferidas nos últimos 14 dias", humano: false },
 ] as const;
@@ -217,6 +218,7 @@ export function colunaDoFluxo(t: { etapa_agente: EtapaAgente | null; status: str
     case "em_homologacao":
       return "homologacao";
     case "para_producao":
+      return "preparar";
     case "pronto_producao":
       return "publicar";
     case "conferir_producao":

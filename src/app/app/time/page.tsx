@@ -34,7 +34,6 @@ function Cartao({ t, humano }: { t: TarefaDoTime; humano: boolean }) {
         <span className="kcard-meta">
           {t.etapa_agente === "ajuste" && <span className="badge warn">Ajuste pedido</span>}
           {t.etapa_agente === "aprovada" && <span className="badge ok">Spec aprovada</span>}
-          {t.etapa_agente === "para_producao" && <span className="badge ok">Agente montando o PR</span>}
           {t.agente && (
             <span className="kcard-agente">
               {ICONE_AGENTE[t.agente] ?? "🤖"} {NOMES_AGENTES[t.agente] ?? t.agente}
