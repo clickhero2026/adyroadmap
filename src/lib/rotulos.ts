@@ -114,7 +114,9 @@ export const COR_SAUDE: Record<string, { nome: string; emoji: string; frase: str
 /**
  * Etapas de uma tarefa no time de agentes. `vez` diz quem precisa agir:
  * "agentes" (o orquestrador pega na próxima volta) ou "rafael" (espera alguém no painel).
- * A lista de chaves precisa bater com a CHECK da migration 0009_agentes.
+ * A lista de chaves precisa bater com a CHECK da migration 0014_etapas_producao.
+ * Depois do PR para a hmg: pronto_validar (merge na hmg) → em_homologacao (Rafael testa) →
+ * para_producao (agente monta o PR para a dev só com esta mudança) → pronto_producao (Rafael aprova) → concluída.
  */
 export const ETAPAS_AGENTE = {
   na_fila: { nome: "Na fila", vez: "agentes", cor: "mute" },
@@ -124,7 +126,10 @@ export const ETAPAS_AGENTE = {
   codando: { nome: "Programando", vez: "agentes", cor: "ok" },
   em_revisao: { nome: "Em revisão", vez: "agentes", cor: "ok" },
   ajuste: { nome: "Ajuste pedido", vez: "agentes", cor: "ok" },
-  pronto_validar: { nome: "PR pronto para validar", vez: "rafael", cor: "done" },
+  pronto_validar: { nome: "PR para a homologação", vez: "rafael", cor: "done" },
+  em_homologacao: { nome: "Na homologação: testar", vez: "rafael", cor: "warn" },
+  para_producao: { nome: "Preparando a produção", vez: "agentes", cor: "ok" },
+  pronto_producao: { nome: "PR de produção para aprovar", vez: "rafael", cor: "done" },
   bloqueado: { nome: "Precisa de você", vez: "rafael", cor: "late" },
 } as const;
 export type EtapaAgente = keyof typeof ETAPAS_AGENTE;
@@ -182,8 +187,9 @@ export const FLUXO_AGENTES = [
   { chave: "aprovar", nome: "Aprovar a spec", dica: "Sua vez: leia e aprove ou peça ajuste", humano: true },
   { chave: "codigo", nome: "Programando", dica: "Os agentes estão fazendo", humano: false },
   { chave: "revisao", nome: "Em revisão", dica: "O revisor confere e testa", humano: false },
-  { chave: "validar", nome: "Testar e publicar", dica: "Sua vez: teste na homologação e faça o merge", humano: true },
-  { chave: "producao", nome: "Em produção", dica: "Concluídas nos últimos 14 dias", humano: false },
+  { chave: "homologacao", nome: "Testar na homologação", dica: "Sua vez: merge na homologação, teste e mande para produção", humano: true },
+  { chave: "publicar", nome: "Aprovar produção", dica: "Um agente monta o PR só com esta mudança; você faz o merge", humano: true },
+  { chave: "producao", nome: "Em produção", dica: "Publicadas nos últimos 14 dias", humano: false },
 ] as const;
 export type ColunaFluxo = (typeof FLUXO_AGENTES)[number]["chave"];
 
@@ -205,7 +211,11 @@ export function colunaDoFluxo(t: { etapa_agente: EtapaAgente | null; status: str
     case "em_revisao":
       return "revisao";
     case "pronto_validar":
-      return "validar";
+    case "em_homologacao":
+      return "homologacao";
+    case "para_producao":
+    case "pronto_producao":
+      return "publicar";
     default:
       return null;
   }

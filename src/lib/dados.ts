@@ -443,7 +443,8 @@ export type Evento = {
 };
 
 // "tecnico": detalhes para os agentes; a tela mostra fechado, para o Rafael ler só o resumo simples.
-const TIPOS_EVENTO = new Set(["comentario", "registro", "tecnico", "envio", "aprovacao", "ajuste", "retirada"]);
+// "producao": o Rafael testou na hmg e mandou para produção. "publicado": o PR de produção entrou.
+const TIPOS_EVENTO = new Set(["comentario", "registro", "tecnico", "envio", "aprovacao", "ajuste", "retirada", "producao", "publicado"]);
 
 export async function listarEventos(tarefaId: number) {
   return db()<Evento[]>`
@@ -490,6 +491,9 @@ const STATUS_DA_ETAPA: Partial<Record<EtapaAgente, StatusTarefa>> = {
   em_revisao: "fazendo",
   ajuste: "fazendo",
   pronto_validar: "em_validacao",
+  em_homologacao: "em_validacao",
+  para_producao: "em_validacao",
+  pronto_producao: "em_validacao",
   bloqueado: "bloqueada",
 };
 
@@ -553,7 +557,10 @@ export async function pedirAjuste(id: number, autor: string, pedido: unknown, ar
   const txt = texto(pedido, 20000);
   if (!txt) throw new ErroValidacao("Escreva o que precisa ser ajustado");
   const prontos = await prepararAnexos(arquivos);
-  await mudarEtapa(t, "ajuste");
+  // No caminho para produção (PR de produção ou travada montando ele), a resposta volta para o agente de produção.
+  // Pedir ajuste depois de testar na homologação é mudança de código: volta para a programação.
+  const voltaParaProducao = t.etapa_agente === "pronto_producao" || (t.etapa_agente === "bloqueado" && (await caminhoDeProducao(id)));
+  await mudarEtapa(t, voltaParaProducao ? "para_producao" : "ajuste");
   const ev = await registrarEvento(id, autor, "ajuste", txt);
   await gravarAnexos(id, ev, autor, prontos);
 }
@@ -567,8 +574,94 @@ export async function tirarDosAgentes(id: number, autor: string) {
   await registrarEvento(id, autor, "retirada", "Tirada dos agentes");
 }
 
-// Etapas que o orquestrador pode gravar. Aprovar e pedir ajuste são só do Rafael.
-const ETAPAS_DO_AGENTE = new Set<EtapaAgente>(["spec", "aguardando_ok", "codando", "em_revisao", "pronto_validar", "bloqueado"]);
+/** A tarefa está no caminho para produção? (o Rafael mandou para produção e não pediu ajuste nem reenviou depois) */
+async function caminhoDeProducao(id: number) {
+  const [r] = await db()<{ ok: boolean }[]>`
+    SELECT COALESCE(
+      (SELECT max(id) FROM tarefa_eventos WHERE tarefa_id = ${id} AND tipo = 'producao') >
+      COALESCE((SELECT max(id) FROM tarefa_eventos WHERE tarefa_id = ${id} AND tipo IN ('ajuste', 'envio', 'retirada')), 0),
+      false) AS ok`;
+  return r.ok;
+}
+
+const PR_GITHUB = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/i;
+
+/**
+ * Rafael testou na homologação e manda para produção. Um agente monta o PR para a `dev` só com esta mudança.
+ * Vale para a tarefa que está na homologação e também para tarefa fora do time com link de PR
+ * (ex.: concluída antes deste passo existir, ou PR herdado), para levar o que ficou só na hmg.
+ */
+export async function mandarParaProducao(id: number, autor: string, obs?: unknown, arquivos: ArquivoEnviado[] = []) {
+  const t = await tarefaComAgentes(id);
+  if (t.status === "cancelada") throw new ErroValidacao("Tarefa cancelada não vai para produção");
+  if (t.etapa_agente && t.etapa_agente !== "em_homologacao") {
+    throw new ErroValidacao("A tarefa ainda não está pronta na homologação");
+  }
+  if (!t.etapa_agente && !PR_GITHUB.test(t.link ?? "")) {
+    throw new ErroValidacao("A tarefa precisa do link do PR da homologação para ir para produção");
+  }
+  const prontos = await prepararAnexos(arquivos);
+  // Concluída antes da hora (só estava na hmg) volta a "Em validação" até o PR de produção entrar.
+  await mudarEtapa(t, "para_producao", { agente: null });
+  // O link do PR da hmg fica no histórico: o campo link passa a ser o do PR de produção.
+  const frase = texto(obs, 5000) ?? "Testado na homologação. Mandar para produção";
+  const ev = await registrarEvento(id, autor, "producao", t.link ? `${frase}\n\nPR da homologação: ${t.link}` : frase);
+  await gravarAnexos(id, ev, autor, prontos);
+}
+
+export type SituacaoPr = { situacao?: unknown; base?: unknown; link?: unknown };
+
+/**
+ * O orquestrador acompanha os PRs que esperam o merge do Rafael e avisa o que aconteceu:
+ * - PR da hmg com merge → "Na homologação: testar";
+ * - PR da dev (produção) com merge → tarefa concluída e publicada;
+ * - PR fechado sem merge → volta um passo, com o motivo no histórico.
+ */
+export async function situacaoDoPr(id: number, d: SituacaoPr) {
+  const t = await tarefaComAgentes(id);
+  const situacao = String(d.situacao ?? "");
+  if (!["mergeado", "fechado"].includes(situacao)) throw new ErroValidacao("Situação do PR inválida");
+  const base = String(d.base ?? "");
+  const prLink = link(d.link) ?? t.link;
+  if (t.etapa_agente === "pronto_validar") {
+    if (base !== "hmg") throw new ErroValidacao("O PR desta etapa precisa ir para a hmg");
+    if (situacao === "mergeado") {
+      await mudarEtapa(t, "em_homologacao");
+      await registrarEvento(id, "orquestrador", "registro",
+        `A mudança entrou na homologação (${prLink}).\n\nTeste lá. Se estiver certo, use **Mandar para produção** no fim do histórico: um agente abre o PR para produção só com esta mudança. Se algo estiver errado, peça ajuste.`);
+    } else {
+      await mudarEtapa(t, "bloqueado");
+      await registrarEvento(id, "orquestrador", "registro",
+        `O PR da homologação foi fechado sem merge (${prLink}).\n\nResponda dizendo o que fazer, ou use Tirar dos agentes.`);
+    }
+    return;
+  }
+  if (t.etapa_agente === "pronto_producao") {
+    if (base !== "dev") throw new ErroValidacao("O PR desta etapa precisa ir para a dev");
+    if (situacao === "mergeado") {
+      await atualizarTarefa(id, { status: "concluida" });
+      await registrarEvento(id, "orquestrador", "publicado", `Publicado em produção (${prLink})`);
+    } else {
+      await mudarEtapa(t, "em_homologacao");
+      await registrarEvento(id, "orquestrador", "registro",
+        `O PR de produção foi fechado sem merge (${prLink}). A mudança continua só na homologação.\n\nQuando quiser, use **Mandar para produção** de novo.`);
+    }
+    return;
+  }
+  throw new ErroValidacao("A tarefa não está esperando merge");
+}
+
+/** PRs que o orquestrador acompanha: tarefas esperando o merge do Rafael na hmg ou na dev. */
+export async function prsParaAcompanhar() {
+  return db()<{ id: number; titulo: string; etapa_agente: EtapaAgente; link: string }[]>`
+    SELECT id, titulo, etapa_agente, link FROM tarefas
+    WHERE etapa_agente IN ('pronto_validar', 'pronto_producao') AND link IS NOT NULL
+    ORDER BY id`;
+}
+
+// Etapas que o orquestrador pode gravar. Aprovar, pedir ajuste e mandar para produção são só do Rafael.
+const ETAPAS_DO_AGENTE = new Set<EtapaAgente>(["spec", "aguardando_ok", "codando", "em_revisao", "pronto_validar", "para_producao", "pronto_producao", "bloqueado"]);
+const ETAPAS_DE_PRODUCAO = new Set<EtapaAgente>(["para_producao", "pronto_producao", "bloqueado"]);
 const ANTES_DA_APROVACAO = new Set<EtapaAgente>(["spec", "aguardando_ok", "bloqueado"]);
 
 export type DadosEtapaAgente = { etapa?: unknown; agente?: unknown; link?: unknown; texto?: unknown; autor?: unknown };
@@ -580,11 +673,19 @@ export async function etapaPeloAgente(id: number, d: DadosEtapaAgente) {
   if (!ETAPAS_DO_AGENTE.has(etapa)) throw new ErroValidacao("Etapa inválida para o agente");
   if (!t.etapa_agente) throw new ErroValidacao("A tarefa não está com os agentes");
   if (ETAPAS_AGENTE[t.etapa_agente].vez !== "agentes") throw new ErroValidacao("A tarefa está esperando o Rafael");
-  if (!ANTES_DA_APROVACAO.has(etapa) && !(await specAprovada(id))) {
+  // Caminho para produção: só o Rafael abre (Mandar para produção) e o agente só devolve o PR da dev ou trava.
+  const emProducao = t.etapa_agente === "para_producao";
+  if (emProducao && !ETAPAS_DE_PRODUCAO.has(etapa)) throw new ErroValidacao("A tarefa está indo para produção");
+  if (!emProducao && (etapa === "para_producao" || etapa === "pronto_producao")) {
+    throw new ErroValidacao("O Rafael ainda não mandou esta tarefa para produção");
+  }
+  if (!emProducao && !ANTES_DA_APROVACAO.has(etapa) && !(await specAprovada(id))) {
     throw new ErroValidacao("A spec ainda não foi aprovada pelo Rafael");
   }
   const novoLink = d.link !== undefined ? link(d.link) : undefined;
   if (etapa === "pronto_validar" && !(novoLink ?? t.link)) throw new ErroValidacao("Informe o link do PR");
+  // O link atual é o do PR da hmg: o de produção precisa vir agora.
+  if (etapa === "pronto_producao" && !novoLink) throw new ErroValidacao("Informe o link do PR de produção");
   const agente = d.agente !== undefined ? texto(d.agente, 40) : undefined;
   await mudarEtapa(t, etapa, { agente, link: novoLink });
   const txt = texto(d.texto, 20000);
@@ -674,9 +775,9 @@ export async function painelDoTime() {
         ) AS spec_aprovada
       FROM v_tarefas t JOIN objetivos o ON o.id = t.objetivo_id JOIN tarefas tt ON tt.id = t.id
       WHERE tt.etapa_agente IS NOT NULL
-         -- Última coluna do quadro: concluídas nos últimos 14 dias que passaram pelo time.
+         -- Última coluna do quadro: publicadas em produção nos últimos 14 dias.
          OR (t.status = 'concluida' AND t.concluida_em >= hoje() - 14
-             AND EXISTS (SELECT 1 FROM tarefa_eventos e WHERE e.tarefa_id = t.id AND e.tipo = 'envio'))
+             AND EXISTS (SELECT 1 FROM tarefa_eventos e WHERE e.tarefa_id = t.id AND e.tipo = 'publicado'))
       ORDER BY t.prazo NULLS LAST, t.id`,
   ]);
   return { estado, cartoes, tarefas };

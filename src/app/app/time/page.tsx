@@ -12,6 +12,15 @@ const LIMITE_MIN = 25;
 
 const ICONE_AGENTE: Record<string, string> = { orquestrador: "🧭", backend: "🛠️", frontend: "🎨", revisor: "🔍" };
 
+// O que o Rafael faz em cada etapa que espera por ele.
+const ACAO_CARTAO: Record<string, string> = {
+  bloqueado: "Responder",
+  aguardando_ok: "Ler e aprovar",
+  pronto_validar: "Fazer o merge na homologação",
+  em_homologacao: "Testar e mandar para produção",
+  pronto_producao: "Aprovar o PR de produção",
+};
+
 function Cartao({ t, humano }: { t: TarefaDoTime; humano: boolean }) {
   const e = t.etapa_agente ? ETAPAS_AGENTE[t.etapa_agente] : null;
   const hoje = hojeSP();
@@ -24,6 +33,7 @@ function Cartao({ t, humano }: { t: TarefaDoTime; humano: boolean }) {
         <span className="kcard-meta">
           {t.etapa_agente === "ajuste" && <span className="badge warn">Ajuste pedido</span>}
           {t.etapa_agente === "aprovada" && <span className="badge ok">Spec aprovada</span>}
+          {t.etapa_agente === "para_producao" && <span className="badge ok">Agente montando o PR</span>}
           {t.agente && (
             <span className="kcard-agente">
               {ICONE_AGENTE[t.agente] ?? "🤖"} {NOMES_AGENTES[t.agente] ?? t.agente}
@@ -37,7 +47,7 @@ function Cartao({ t, humano }: { t: TarefaDoTime; humano: boolean }) {
         </span>
         {e?.vez === "rafael" && (
           <span className="kcard-acao">
-            {t.etapa_agente === "bloqueado" ? "Responder" : t.etapa_agente === "aguardando_ok" ? "Ler e aprovar" : "Testar e publicar"} →
+            {ACAO_CARTAO[t.etapa_agente!] ?? "Abrir"} →
           </span>
         )}
         {t.ultima_atividade && <span className="kcard-tempo">atualizada {haQuantoTempo(t.ultima_atividade)}</span>}
@@ -61,7 +71,7 @@ export default async function Time({ searchParams }: { searchParams: Promise<{ e
   }
   // Em produção: as mais recentes primeiro.
   porColuna.get("producao")!.sort((a, b) => (b.concluida_em ?? "").localeCompare(a.concluida_em ?? ""));
-  const esperando = travadas.length + porColuna.get("aprovar")!.length + porColuna.get("validar")!.length;
+  const esperando = tarefas.filter((t) => t.etapa_agente && ETAPAS_AGENTE[t.etapa_agente].vez === "rafael").length;
 
   return (
     <div className="wrap time" style={{ maxWidth: 1480 }}>
