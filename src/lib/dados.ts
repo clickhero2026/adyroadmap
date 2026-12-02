@@ -595,7 +595,9 @@ const PR_GITHUB = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/i;
 export async function mandarParaProducao(id: number, autor: string, obs?: unknown, arquivos: ArquivoEnviado[] = []) {
   const t = await tarefaComAgentes(id);
   if (t.status === "cancelada") throw new ErroValidacao("Tarefa cancelada não vai para produção");
-  if (t.etapa_agente && t.etapa_agente !== "em_homologacao") {
+  // Também em "PR para a homologação": o Rafael pode ter feito o merge e testado antes de o orquestrador perceber.
+  // Se o PR não entrou na hmg, o orquestrador trava a tarefa explicando, sem abrir nada.
+  if (t.etapa_agente && t.etapa_agente !== "em_homologacao" && t.etapa_agente !== "pronto_validar") {
     throw new ErroValidacao("A tarefa ainda não está pronta na homologação");
   }
   if (!t.etapa_agente && !PR_GITHUB.test(t.link ?? "")) {
@@ -629,7 +631,7 @@ export async function situacaoDoPr(id: number, d: SituacaoPr) {
     if (situacao === "mergeado") {
       await mudarEtapa(t, "em_homologacao");
       await registrarEvento(id, "orquestrador", "registro",
-        `A mudança entrou na homologação (${prLink}).\n\nTeste lá. Se estiver certo, use **Mandar para produção** no fim do histórico: um agente abre o PR para produção só com esta mudança. Se algo estiver errado, peça ajuste.`);
+        `A mudança entrou na homologação (${prLink}).\n\nTeste lá. Se estiver certo, use **Aprovado, enviar para produção** no fim do histórico: um agente abre o PR para produção só com esta mudança. Se algo estiver errado, peça ajuste.`);
     } else {
       await mudarEtapa(t, "bloqueado");
       await registrarEvento(id, "orquestrador", "registro",
@@ -646,7 +648,7 @@ export async function situacaoDoPr(id: number, d: SituacaoPr) {
     } else {
       await mudarEtapa(t, "em_homologacao");
       await registrarEvento(id, "orquestrador", "registro",
-        `O PR de produção foi fechado sem merge (${prLink}). A mudança continua só na homologação.\n\nQuando quiser, use **Mandar para produção** de novo.`);
+        `O PR de produção foi fechado sem merge (${prLink}). A mudança continua só na homologação.\n\nQuando quiser, use **Aprovado, enviar para produção** de novo.`);
     }
     return;
   }

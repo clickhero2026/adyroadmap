@@ -134,8 +134,7 @@ async function ateHomologacao() {
 test("caminho até produção: merge na hmg, Rafael manda para produção, PR da dev e publicação", async () => {
   const id = await ateHomologacao();
   assert.ok((await d.prsParaAcompanhar()).some((x) => x.id === id && x.etapa_agente === "pronto_validar"));
-  // Sem o Rafael mandar, o agente não abre produção, e não se manda para produção antes do merge na hmg.
-  await rejeita(d.mandarParaProducao(id, "Rafael"), /não está pronta na homologação/);
+  // Sem o Rafael mandar, o agente não abre produção.
   await rejeita(d.situacaoDoPr(id, { situacao: "mergeado", base: "dev" }), /hmg/);
 
   await d.situacaoDoPr(id, { situacao: "mergeado", base: "hmg" });
@@ -210,6 +209,19 @@ test("problema ao conferir em produção vira pedido de ajuste no código", asyn
   const t = await d.buscarTarefa(id);
   assert.equal(t.etapa_agente, "ajuste");
   assert.equal(t.status, "fazendo");
+});
+
+test("aprovar direto do PR para a homologação (merge feito antes de o orquestrador perceber)", async () => {
+  const id = await ateHomologacao();
+  await d.mandarParaProducao(id, "Rafael");
+  const t = await d.buscarTarefa(id);
+  assert.equal(t.etapa_agente, "para_producao");
+  assert.match((await d.listarEventos(id)).at(-1).texto, /pull\/10/);
+  // Antes do PR para a homologação, não dá.
+  const outra = await novaTarefa();
+  await d.enviarParaAgentes(outra, "Rafael");
+  await d.etapaPeloAgente(outra, { etapa: "aguardando_ok" });
+  await rejeita(d.mandarParaProducao(outra, "Rafael"), /não está pronta na homologação/);
 });
 
 test("tarefa concluída que ficou só na hmg pode ir para produção pelo link do PR", async () => {
