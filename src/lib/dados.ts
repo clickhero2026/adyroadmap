@@ -494,6 +494,7 @@ const STATUS_DA_ETAPA: Partial<Record<EtapaAgente, StatusTarefa>> = {
   em_homologacao: "em_validacao",
   para_producao: "em_validacao",
   pronto_producao: "em_validacao",
+  conferir_producao: "em_validacao",
   bloqueado: "bloqueada",
 };
 
@@ -639,8 +640,9 @@ export async function situacaoDoPr(id: number, d: SituacaoPr) {
   if (t.etapa_agente === "pronto_producao") {
     if (base !== "dev") throw new ErroValidacao("O PR desta etapa precisa ir para a dev");
     if (situacao === "mergeado") {
-      await atualizarTarefa(id, { status: "concluida" });
-      await registrarEvento(id, "orquestrador", "publicado", `Publicado em produção (${prLink})`);
+      await mudarEtapa(t, "conferir_producao");
+      await registrarEvento(id, "orquestrador", "registro",
+        `A mudança entrou em produção (${prLink}). A publicação leva alguns minutos.\n\nConfira no ady de verdade. Se estiver tudo certo, use **Confirmar e concluir** no fim do histórico. Se algo deu errado, peça ajuste.`);
     } else {
       await mudarEtapa(t, "em_homologacao");
       await registrarEvento(id, "orquestrador", "registro",
@@ -649,6 +651,16 @@ export async function situacaoDoPr(id: number, d: SituacaoPr) {
     return;
   }
   throw new ErroValidacao("A tarefa não está esperando merge");
+}
+
+/** Rafael conferiu no app de produção e está tudo certo: a tarefa fica Concluída e vai para "Em produção". */
+export async function confirmarProducao(id: number, autor: string, obs?: unknown, arquivos: ArquivoEnviado[] = []) {
+  const t = await tarefaComAgentes(id);
+  if (t.etapa_agente !== "conferir_producao") throw new ErroValidacao("A tarefa ainda não entrou em produção");
+  const prontos = await prepararAnexos(arquivos);
+  await atualizarTarefa(id, { status: "concluida" });
+  const ev = await registrarEvento(id, autor, "publicado", texto(obs, 5000) ?? "Conferido em produção. Tudo certo");
+  await gravarAnexos(id, ev, autor, prontos);
 }
 
 /** PRs que o orquestrador acompanha: tarefas esperando o merge do Rafael na hmg ou na dev. */

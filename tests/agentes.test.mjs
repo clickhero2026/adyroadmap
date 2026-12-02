@@ -161,13 +161,20 @@ test("caminho até produção: merge na hmg, Rafael manda para produção, PR da
   assert.equal(t.link, "https://github.com/o/r/pull/11");
   await rejeita(d.situacaoDoPr(id, { situacao: "mergeado", base: "hmg" }), /dev/);
 
+  await rejeita(d.confirmarProducao(id, "Rafael"), /ainda não entrou em produção/);
   await d.situacaoDoPr(id, { situacao: "mergeado", base: "dev" });
+  t = await d.buscarTarefa(id);
+  assert.equal(t.etapa_agente, "conferir_producao", "depois do merge, espera o Rafael conferir");
+  assert.equal(t.status, "em_validacao");
+  assert.ok(!(await d.prsParaAcompanhar()).some((x) => x.id === id));
+
+  await d.confirmarProducao(id, "Rafael");
   t = await d.buscarTarefa(id);
   assert.equal(t.status, "concluida");
   assert.equal(t.etapa_agente, null);
   assert.equal((await d.listarEventos(id)).at(-1).tipo, "publicado");
   const time = await d.painelDoTime();
-  assert.ok(time.tarefas.some((x) => x.id === id), "publicada aparece em Em produção");
+  assert.ok(time.tarefas.some((x) => x.id === id), "conferida aparece em Em produção");
 });
 
 test("agente não abre produção sozinho; travada no caminho de produção volta para produção", async () => {
@@ -191,6 +198,18 @@ test("agente não abre produção sozinho; travada no caminho de produção volt
   await d.situacaoDoPr(outra, { situacao: "fechado", base: "hmg" });
   assert.equal((await d.buscarTarefa(outra)).etapa_agente, "bloqueado");
   await rejeita(d.situacaoDoPr(outra, { situacao: "mergeado", base: "hmg" }), /não está esperando merge/);
+});
+
+test("problema ao conferir em produção vira pedido de ajuste no código", async () => {
+  const id = await ateHomologacao();
+  await d.situacaoDoPr(id, { situacao: "mergeado", base: "hmg" });
+  await d.mandarParaProducao(id, "Rafael");
+  await d.etapaPeloAgente(id, { etapa: "pronto_producao", link: "https://github.com/o/r/pull/31" });
+  await d.situacaoDoPr(id, { situacao: "mergeado", base: "dev" });
+  await d.pedirAjuste(id, "Rafael", "Em produção o botão não aparece");
+  const t = await d.buscarTarefa(id);
+  assert.equal(t.etapa_agente, "ajuste");
+  assert.equal(t.status, "fazendo");
 });
 
 test("tarefa concluída que ficou só na hmg pode ir para produção pelo link do PR", async () => {

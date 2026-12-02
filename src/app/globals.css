@@ -412,7 +412,7 @@ pre.whats { white-space: pre-wrap; font-family: var(--font-body, inherit); font-
 /* Bloco Time de agentes na tarefa: trilha das etapas */
 .agentes-tarefa.sua-vez { border: 2px solid var(--warn); }
 .ir-sua-vez { text-align: left; white-space: normal; }
-.trilha { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
+.trilha { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; }
 .passo { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; position: relative; font-size: 12px; color: var(--muted); }
 .passo::before { content: ""; position: absolute; top: 14px; right: 50%; width: 100%; height: 3px; background: var(--line); z-index: 0; }
 .passo:first-child::before { display: none; }
