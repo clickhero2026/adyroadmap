@@ -114,9 +114,10 @@ export const COR_SAUDE: Record<string, { nome: string; emoji: string; frase: str
 /**
  * Etapas de uma tarefa no time de agentes. `vez` diz quem precisa agir:
  * "agentes" (o orquestrador pega na próxima volta) ou "rafael" (espera alguém no painel).
- * A lista de chaves precisa bater com a CHECK da migration 0014_etapas_producao.
+ * A lista de chaves precisa bater com a CHECK da migration 0015_conferir_producao.
  * Depois do PR para a hmg: pronto_validar (merge na hmg) → em_homologacao (Rafael testa) →
- * para_producao (agente monta o PR para a dev só com esta mudança) → pronto_producao (Rafael aprova) → concluída.
+ * para_producao (agente monta o PR para a dev só com esta mudança) → pronto_producao (Rafael aprova) →
+ * conferir_producao (Rafael confere no app de verdade e confirma) → concluída.
  */
 export const ETAPAS_AGENTE = {
   na_fila: { nome: "Na fila", vez: "agentes", cor: "mute" },
@@ -130,6 +131,7 @@ export const ETAPAS_AGENTE = {
   em_homologacao: { nome: "Na homologação: testar", vez: "rafael", cor: "warn" },
   para_producao: { nome: "Preparando a produção", vez: "agentes", cor: "ok" },
   pronto_producao: { nome: "PR de produção para aprovar", vez: "rafael", cor: "done" },
+  conferir_producao: { nome: "Conferir em produção", vez: "rafael", cor: "warn" },
   bloqueado: { nome: "Precisa de você", vez: "rafael", cor: "late" },
 } as const;
 export type EtapaAgente = keyof typeof ETAPAS_AGENTE;
@@ -189,7 +191,8 @@ export const FLUXO_AGENTES = [
   { chave: "revisao", nome: "Em revisão", dica: "O revisor confere e testa", humano: false },
   { chave: "homologacao", nome: "Testar na homologação", dica: "Sua vez: merge na homologação, teste e mande para produção", humano: true },
   { chave: "publicar", nome: "Aprovar produção", dica: "Um agente monta o PR só com esta mudança; você faz o merge", humano: true },
-  { chave: "producao", nome: "Em produção", dica: "Publicadas nos últimos 14 dias", humano: false },
+  { chave: "conferir", nome: "Conferir em produção", dica: "Sua vez: veja no app de verdade e confirme", humano: true },
+  { chave: "producao", nome: "Em produção", dica: "Conferidas nos últimos 14 dias", humano: false },
 ] as const;
 export type ColunaFluxo = (typeof FLUXO_AGENTES)[number]["chave"];
 
@@ -216,6 +219,8 @@ export function colunaDoFluxo(t: { etapa_agente: EtapaAgente | null; status: str
     case "para_producao":
     case "pronto_producao":
       return "publicar";
+    case "conferir_producao":
+      return "conferir";
     default:
       return null;
   }

@@ -19,6 +19,7 @@ const ACAO_CARTAO: Record<string, string> = {
   pronto_validar: "Fazer o merge na homologação",
   em_homologacao: "Testar e mandar para produção",
   pronto_producao: "Aprovar o PR de produção",
+  conferir_producao: "Conferir e concluir",
 };
 
 function Cartao({ t, humano }: { t: TarefaDoTime; humano: boolean }) {

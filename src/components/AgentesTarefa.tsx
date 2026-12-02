@@ -23,6 +23,7 @@ import {
   acaoEnviarAgentes,
   acaoExcluirAnexo,
   acaoMandarProducao,
+  acaoConfirmarProducao,
   acaoPedirAjuste,
   acaoTirarAgentes,
 } from "@/app/app/actions";
@@ -41,7 +42,7 @@ const MARCO: Record<string, { frase: string; icone: string; cor: string; padrao:
   aprovacao: { frase: "aprovou a spec", icone: "✅", cor: "done", padrao: "Spec aprovada" },
   retirada: { frase: "tirou a tarefa dos agentes", icone: "↩️", cor: "mute", padrao: "Tirada dos agentes" },
   producao: { frase: "testou na homologação e mandou para produção", icone: "🚀", cor: "ok", padrao: "Testado na homologação. Mandar para produção" },
-  publicado: { frase: "confirmou: está em produção", icone: "✅", cor: "done", padrao: "" },
+  publicado: { frase: "conferiu em produção e concluiu", icone: "✅", cor: "done", padrao: "Conferido em produção. Tudo certo" },
 };
 
 // Mensagens longas e antigas dos agentes começam fechadas; a última fica sempre aberta.
@@ -135,7 +136,9 @@ const CHAMADA: Record<string, string> = {
   em_homologacao:
     "A mudança já está na homologação. Teste lá. Se estiver certo, use Mandar para produção: um agente abre o PR para produção só com esta mudança.",
   pronto_producao:
-    "O PR para produção está pronto, só com esta mudança. Abra e faça o merge. A tarefa fica Concluída sozinha quando o merge entrar.",
+    "O PR para produção está pronto, só com esta mudança. Abra e faça o merge. Depois do merge, a tarefa pede para você conferir em produção.",
+  conferir_producao:
+    "A mudança já está em produção. Confira no ady de verdade. Se estiver tudo certo, use Confirmar e concluir. Se algo deu errado, peça ajuste.",
   bloqueado: "Os agentes precisam de você. A pergunta está no fim do histórico; responda logo abaixo dela.",
 };
 
@@ -171,12 +174,17 @@ function Decisao({ t, voltar }: { t: Tarefa; voltar: string }) {
             Aprovar spec
           </button>
         )}
+        {t.etapa_agente === "conferir_producao" && (
+          <button className="primario" type="submit" formAction={acaoConfirmarProducao}>
+            ✅ Confirmar e concluir
+          </button>
+        )}
         {t.etapa_agente === "em_homologacao" && (
           <button className="primario" type="submit" formAction={acaoMandarProducao}>
             🚀 Mandar para produção
           </button>
         )}
-        <button className={["aguardando_ok", "em_homologacao", "pronto_validar", "pronto_producao"].includes(t.etapa_agente!) ? "" : "primario"} type="submit" formAction={acaoPedirAjuste}>
+        <button className={["aguardando_ok", "em_homologacao", "pronto_validar", "pronto_producao", "conferir_producao"].includes(t.etapa_agente!) ? "" : "primario"} type="submit" formAction={acaoPedirAjuste}>
           {bloqueado ? "Responder" : "Pedir ajuste"}
         </button>
       </div>
