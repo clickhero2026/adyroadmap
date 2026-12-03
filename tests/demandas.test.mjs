@@ -110,9 +110,9 @@ test("objetivo em aberto: robô pergunta, ok não cria até definir; com objetiv
   assert.equal(t.objetivo_id, 2);
   assert.equal(t.peso, 2);
   assert.match(t.descricao, /\*\*Tipo:\*\* Bug/);
-  // Vai direto para o time de agentes, com prazo padrão pelo tamanho (M = 5 dias úteis).
+  // Vai direto para o time de agentes, com prazo padrão pelo tamanho (M = 2 dias úteis, escala dos agentes).
   assert.equal(t.etapa_agente, "na_fila");
-  assert.equal(t.prazo, diasUteisDepois(hojeSP(), 5));
+  assert.equal(t.prazo, diasUteisDepois(hojeSP(), 2));
   assert.match(ok.resposta, /Mandei para o time de agentes/);
   const eventos = await d.listarEventos(t.id);
   assert.deepEqual(eventos.map((e) => e.tipo), ["registro", "envio"]);

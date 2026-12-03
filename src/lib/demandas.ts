@@ -49,8 +49,12 @@ type ObjetivoResumo = { id: number; nome: string; area_nome: string; tipo: strin
 export const NOME_TIPO: Record<TipoDemanda, string> = { funcao: "Função nova", bug: "Bug", ajuste: "Ajuste" };
 const NOME_PESO: Record<number, string> = { 1: "P (pequena)", 2: "M (média)", 3: "G (grande)" };
 const PENDENTE_VALE_DIAS = 3;
-/** Prazo padrão em dias úteis por tamanho, quando ninguém falou de data (os agentes exigem prazo). */
-const PRAZO_PADRAO: Record<number, number> = { 1: 2, 2: 5, 3: 10 };
+/**
+ * Prazo padrão em dias úteis por tamanho, quando ninguém falou de data (os agentes exigem prazo).
+ * Na escala do time de agentes, não de um dev humano: o código sai em horas; o resto do prazo é a
+ * aprovação da spec e o teste na homologação.
+ */
+const PRAZO_PADRAO: Record<number, number> = { 1: 1, 2: 2, 3: 3 };
 const LIMITE_AUDIO_MB = 20;
 const LIMITE_IMAGEM_MB = 5; // limite da IA para ler uma imagem
 const TIPOS_IMAGEM = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
@@ -407,7 +411,7 @@ function linkTarefa(id: number) {
 
 /** Prazo que vai para a tarefa: o que a pessoa disse ou o padrão pelo tamanho. */
 export function prazoDa(p: Proposta) {
-  return p.prazo || diasUteisDepois(hojeSP(), PRAZO_PADRAO[p.peso] ?? 5);
+  return p.prazo || diasUteisDepois(hojeSP(), PRAZO_PADRAO[p.peso] ?? 2);
 }
 
 export function textoProposta(p: Proposta, objetivo: ObjetivoResumo | undefined, ajuste: boolean, ouvido?: string, mensagens = 1) {
