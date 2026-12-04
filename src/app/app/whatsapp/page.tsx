@@ -7,8 +7,12 @@ import { textoWhatsApp } from "@/lib/resumo";
 import { dataBR, hojeSP, somarDias } from "@/lib/rotulos";
 import { desdeProximo, estadoWhatsApp, proximoEnvio, ultimosEnvios } from "@/lib/whatsapp";
 import { AtualizarSozinho } from "@/components/AtualizarSozinho";
+import { BotaoCopiar } from "@/components/BotaoCopiar";
+import { configReunioes, MAX_TENTATIVAS_RESUMO, scriptGoogle, textoReuniao, ultimasReunioes } from "@/lib/reunioes";
 import {
   acaoDemandasSalvar,
+  acaoReuniaoEnviar,
+  acaoReunioesSalvar,
   acaoWhatsAppConectar,
   acaoWhatsAppDesconectar,
   acaoWhatsAppEnviar,
@@ -28,14 +32,17 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
   await exigirAdmin();
   const { erro, ok } = await searchParams;
   const hoje = hojeSP();
-  const [e, envios, proximo, desde, dem, demandas] = await Promise.all([
+  const [e, envios, proximo, desde, dem, demandas, reu, reunioes] = await Promise.all([
     estadoWhatsApp(),
     ultimosEnvios(),
     proximoEnvio(),
     desdeProximo(),
     configDemandas(),
     ultimasDemandas(),
+    configReunioes(),
+    ultimasReunioes(),
   ]);
+  const script = scriptGoogle(process.env.APP_URL || "https://roadmap.useady.com.br", reu.filtro);
   const temIA = !!iaConfigurada();
   const previa = textoWhatsApp(await resumoRoadmap(desde), hoje);
   const st = NOME_STATUS[e.status] ?? NOME_STATUS.desconectado;
@@ -48,8 +55,8 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
         <div>
           <h1>WhatsApp</h1>
           <p>
-            Resumo do roadmap no grupo dos diretores a cada 3 dias úteis e recebimento de demandas por um grupo seu, que viram
-            tarefas no quadro.
+            Resumo do roadmap no grupo dos diretores a cada 3 dias úteis, recebimento de demandas por um grupo seu, que viram
+            tarefas no quadro, e o resumo da semanal dos sócios no grupo deles.
           </p>
         </div>
       </header>
@@ -232,6 +239,123 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
               </ul>
             </>
           )}
+        </section>
+      )}
+
+      {e.status === "conectado" && (
+        <section className="summary">
+          <div className="cabecalho" style={{ marginBottom: 12 }}>
+            <h2 style={{ margin: 0 }}>Semanal dos sócios</h2>
+            <span className={`badge ${reu.ativo ? "done" : "mute"}`}>{reu.ativo ? "Ligado" : "Desligado"}</span>
+          </div>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Quando as Anotações do Gemini da reunião aparecem no seu Google Drive, o painel faz um resumo curto (principais
+            pontos, decisões e próximos passos com o responsável) e manda no grupo dos sócios com o link do documento.
+          </p>
+          {!temIA && (
+            <div className="erro" style={{ marginBottom: 12 }}>
+              A IA não está configurada, então a mensagem vai só com o link. Coloque OPENROUTER_API_KEY nas variáveis do
+              roadmap-web no Easypanel.
+            </div>
+          )}
+          <form action={acaoReunioesSalvar} className="form" style={{ padding: 0, border: 0 }}>
+            <div className="linha">
+              <label>
+                Grupo dos sócios
+                <select name="reunioes_grupo_id" defaultValue={reu.grupo_id ?? ""}>
+                  <option value="">Escolha o grupo…</option>
+                  {e.grupos.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.nome}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Nome da reunião contém
+                <input name="reunioes_filtro" defaultValue={reu.filtro} required maxLength={100} />
+              </label>
+            </div>
+            <p className="small muted" style={{ margin: "0 0 8px" }}>
+              Só entram documentos com esse texto no título (a semanal se chama &quot;Semanal - Marketing | Vendas | Produto&quot;).
+              Se mudar aqui, copie e instale o script de novo.
+            </p>
+            <label className="check">
+              <input type="checkbox" name="reunioes_ativo" defaultChecked={reu.ativo} /> Mandar no grupo automaticamente
+            </label>
+            <div className="acoes">
+              <button className="primario" type="submit">
+                Salvar semanal
+              </button>
+            </div>
+          </form>
+
+          <h3>Ligar ao seu Google Drive (uma vez só)</h3>
+          <ol className="small">
+            <li>
+              Abra <a href="https://script.google.com/home/projects/create" target="_blank" rel="noreferrer">script.google.com</a>{" "}
+              com a conta do Google onde as reuniões ficam salvas (a mesma que agenda o Meet).
+            </li>
+            <li>Apague o que vier escrito, cole o script abaixo e clique no disquete para salvar.</li>
+            <li>
+              Lá em cima, escolha a função <b>instalar</b> e clique em <b>Executar</b>. O Google pede autorização: escolha sua
+              conta, clique em <b>Avançado</b> e depois em <b>Acessar</b>.
+            </li>
+            <li>Pronto. A cada 15 minutos ele procura anotações novas; a reunião aparece na lista abaixo em até 15 minutos.</li>
+          </ol>
+          <div className="acoes" style={{ marginBottom: 8 }}>
+            <BotaoCopiar texto={script} rotulo="Copiar script" />
+          </div>
+          <details>
+            <summary className="small muted">Ver o script</summary>
+            <pre className="whats" style={{ maxHeight: 260, overflow: "auto" }}>{script}</pre>
+          </details>
+          <p className="small muted">
+            O script tem uma senha só deste painel. Não compartilhe; se vazar, troque o SESSION_SECRET no Easypanel e instale de
+            novo.
+          </p>
+
+          <h3>Reuniões recebidas</h3>
+          {!reunioes.length && <p className="muted" style={{ margin: 0 }}>Nenhuma ainda.</p>}
+          <ul className="checks">
+            {reunioes.map((r) => {
+              const preparando = !r.resumo && r.tentativas_resumo < MAX_TENTATIVAS_RESUMO;
+              const st =
+                r.status === "enviada"
+                  ? { nome: `Enviada ${r.enviada_em}`, cor: "done" }
+                  : r.status === "falhou"
+                    ? { nome: "Falhou", cor: "late" }
+                    : r.status === "pendente"
+                      ? { nome: preparando ? "Fazendo o resumo" : "Indo para o grupo", cor: "warn" }
+                      : { nome: preparando ? "Fazendo o resumo" : "Não enviada", cor: "mute" };
+              return (
+                <li key={r.id}>
+                  <span className={`badge ${st.cor}`}>{st.nome}</span>
+                  <div style={{ flex: 1 }}>
+                    <a href={r.link} target="_blank" rel="noreferrer">
+                      {r.titulo}
+                    </a>
+                    <div className="small muted">Recebida {r.quando}</div>
+                    {r.erro && <div className="small txt-late">{r.erro}</div>}
+                    {!preparando && (
+                      <details>
+                        <summary className="small muted">Ver mensagem</summary>
+                        <pre className="whats">{textoReuniao(r)}</pre>
+                      </details>
+                    )}
+                  </div>
+                  {r.status !== "pendente" && (
+                    <form action={acaoReuniaoEnviar}>
+                      <input type="hidden" name="id" value={r.id} />
+                      <button type="submit" disabled={!reu.grupo_id}>
+                        {r.status === "enviada" ? "Enviar de novo" : "Enviar no grupo"}
+                      </button>
+                    </form>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         </section>
       )}
 

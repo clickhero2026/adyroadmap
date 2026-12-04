@@ -1,5 +1,6 @@
 // Worker do WhatsApp: mantém a conexão (Baileys), mostra o QR na tela do painel, manda o resumo
-// do roadmap para o grupo dos diretores a cada 3 dias úteis e repassa ao app as mensagens do grupo de demandas.
+// do roadmap para o grupo dos diretores a cada 3 dias úteis, repassa ao app as mensagens do grupo de demandas
+// e manda no grupo dos sócios o resumo das Anotações do Gemini da semanal.
 // Roda no mesmo container, iniciado por start.mjs.
 //
 // Fala com o app por dois caminhos:
@@ -430,6 +431,36 @@ async function responder(s, jid, resposta, demandaId, citada) {
   }
 }
 
+// ---------- semanal dos sócios (Anotações do Gemini) ----------
+
+/** A cada minuto o app faz o resumo que faltar e devolve a próxima reunião liberada para o grupo dos sócios. */
+async function enviarReunioes() {
+  const s = sock;
+  if (!s || !s.user) return;
+  const r = await fetch(`http://127.0.0.1:${PORTA_APP}/api/interno/reuniao`, {
+    method: "POST",
+    headers: { "x-interno": TOKEN, "content-type": "application/json" },
+    body: "{}",
+    signal: AbortSignal.timeout(180000), // resumo pela IA
+  });
+  if (!r.ok) throw new Error(`app respondeu ${r.status} à reunião`);
+  const { envio } = await r.json();
+  if (!envio || sock !== s) return;
+  let resultado = { id: envio.id, ok: true };
+  try {
+    await s.sendMessage(envio.grupoId, { text: envio.texto });
+    log("anotações da reunião enviadas", envio.id);
+  } catch (e) {
+    resultado = { id: envio.id, ok: false, erro: e.message };
+    log("falha ao enviar a reunião:", e.message);
+  }
+  await fetch(`http://127.0.0.1:${PORTA_APP}/api/interno/reuniao`, {
+    method: "POST",
+    headers: { "x-interno": TOKEN, "content-type": "application/json" },
+    body: JSON.stringify(resultado),
+  });
+}
+
 // ---------- comandos da tela ----------
 
 const COMANDOS = {
@@ -473,5 +504,13 @@ setInterval(() => talvezEnviar().catch((e) => log("erro no agendador", e.message
 setInterval(() => {
   fila = fila.then(processarGuardadas).catch((e) => log("erro ao juntar mensagens do grupo:", e.message));
 }, 30 * 1000);
+let reunioesRodando = false;
+setInterval(() => {
+  if (reunioesRodando) return;
+  reunioesRodando = true;
+  enviarReunioes()
+    .catch((e) => log("erro nas anotações da reunião:", e.message))
+    .finally(() => (reunioesRodando = false));
+}, 60 * 1000);
 setInterval(() => sql`DELETE FROM whatsapp_recebidas WHERE recebida_em < now() - interval '7 days'`.catch(() => {}), 6 * 3600 * 1000);
 setTimeout(() => talvezEnviar().catch(() => {}), 60 * 1000);
