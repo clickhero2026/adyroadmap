@@ -120,6 +120,13 @@
       "when": 1796437289811,
       "tag": "0016_reunioes",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796437389811,
+      "tag": "0017_entrega_automatica",
+      "breakpoints": true
     }
   ]
 }

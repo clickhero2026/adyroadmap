@@ -117,6 +117,27 @@ test("objetivo atrasado: passou do prazo", async () => {
   assert.equal((await obj(o)).status, "atrasado");
 });
 
+test("todas as tarefas concluídas: entregue sozinho, na data da última; tarefa nova reabre", async () => {
+  const o = await objetivo({ inicio_previsto: "2026-11-10", prazo: "2026-11-20" });
+  await tarefa(o, { peso: 2, status: "concluida", concluida_em: "2026-11-18" });
+  await tarefa(o, { peso: 1, status: "concluida", concluida_em: "2026-11-22" });
+  await tarefa(o, { peso: 1, status: "cancelada" });
+  let r = await obj(o);
+  assert.equal(r.pct, 100);
+  assert.equal(r.status, "entregue");
+  assert.equal(r.fase, "entregue");
+  const [{ d }] = await sql`SELECT entregue_em::text AS d FROM v_objetivos WHERE id = ${o}`;
+  assert.equal(d, "2026-11-22");
+  // Tarefa nova: volta a ficar aberto (e atrasado, porque o prazo já passou).
+  await tarefa(o, { peso: 1, status: "a_fazer" });
+  r = await obj(o);
+  assert.equal(r.status, "atrasado");
+  assert.equal(r.entregue_em, null);
+  // Sem tarefas e com prazo vencido continua atrasado; sem tarefas, a data manual vale.
+  const vazio = await objetivo({ prazo: "2026-11-20" });
+  assert.equal((await obj(vazio)).status, "atrasado");
+});
+
 test("objetivo abaixo do ritmo fica em risco, nunca atrasado", async () => {
   // início 14/11, prazo 04/12: hoje (24/11) é 50% do caminho
   const o = await objetivo({ inicio_previsto: "2026-11-14", prazo: "2026-12-04" });
