@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { exigirAdmin } from "@/lib/auth";
 import { comandoWhatsApp, salvarConfigWhatsApp } from "@/lib/whatsapp";
 import { salvarConfigDemandas } from "@/lib/demandas";
+import { liberarReuniao, salvarConfigReunioes } from "@/lib/reunioes";
 import {
   ErroValidacao,
   atualizarTarefa,
@@ -263,4 +264,19 @@ export async function acaoDemandasSalvar(form: FormData) {
       numeros: String(form.get("demandas_numeros") ?? ""),
     }),
   );
+}
+
+export async function acaoReunioesSalvar(form: FormData) {
+  await tentar("/app/whatsapp?ok=" + encodeURIComponent("Semanal dos sócios salva"), () =>
+    salvarConfigReunioes({
+      grupo_id: String(form.get("reunioes_grupo_id") ?? ""),
+      ativo: form.get("reunioes_ativo") === "on",
+      emails: String(form.get("reunioes_emails") ?? ""),
+    }),
+  );
+}
+
+export async function acaoReuniaoEnviar(form: FormData) {
+  const id = Number(form.get("id"));
+  await tentar("/app/whatsapp?ok=" + encodeURIComponent("Vai para o grupo em até 2 minutos"), () => liberarReuniao(id));
 }

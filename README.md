@@ -60,7 +60,7 @@ Usuários: tela **Usuários** (só admin). Perfis:
 
 Pelo console do serviço também funciona: `npm run user:add -- email "Nome" "senha" [admin|diretor]`.
 
-## WhatsApp (resumo para os diretores e demandas)
+## WhatsApp (resumo para os diretores, demandas e semanal dos sócios)
 
 O container roda, junto com o site, um worker (`scripts/whatsapp.mjs`, Baileys) que:
 - conecta o WhatsApp pelo QR code da tela **WhatsApp** (só admin), como um aparelho conectado;
@@ -71,6 +71,8 @@ O container roda, junto com o site, um worker (`scripts/whatsapp.mjs`, Baileys) 
 - **áudio** é baixado pelo worker e transcrito (o robô mostra "🎤 Ouvi: ..." na resposta; "ok" falado também vale). **Imagem** (print ou foto) vai para a IA junto com a legenda e fica guardada (`demanda_arquivos`) até o "ok", quando vira anexo da tarefa (bloco Anexos). Vídeo, figurinha e documento ainda não são lidos.
 
 Para a IA entender os pedidos: `OPENROUTER_API_KEY` (créditos do OpenRouter) e, opcional, `OPENROUTER_MODEL` (padrão `anthropic/claude-haiku-4.5`; o modelo precisa aceitar tools). Também funciona direto na Anthropic com `ANTHROPIC_API_KEY` e `ANTHROPIC_MODEL`; se as duas chaves existirem, vale o OpenRouter. Sem chave (ou se a IA não responder), o robô avisa no grupo e não guarda o pedido. A transcrição de áudio usa a mesma `OPENROUTER_API_KEY` (rota `/audio/transcriptions`, modelo `OPENROUTER_TRANSCRICAO_MODEL`, padrão `openai/whisper-1`); quem só tem a chave da Anthropic pode usar `OPENAI_API_KEY` (modelo `OPENAI_TRANSCRICAO_MODEL`, padrão `gpt-4o-mini-transcribe`), porque a API da Anthropic não transcreve áudio. O modelo de `OPENROUTER_MODEL`/`ANTHROPIC_MODEL` precisa enxergar imagem (os Claude enxergam). Quando a IA não acha o objetivo, o robô pergunta no grupo e só cria a tarefa depois que ele for definido.
+
+- **semanal dos sócios**: um Google Apps Script na conta do Google do Rafael (o script pronto, com token, fica na tela WhatsApp) olha a cada 15 min a Agenda: quando termina um evento cujos convidados são exatamente os e-mails dos sócios (configurados na tela), procura as *Anotações do Gemini* daquele evento e manda o texto para `POST /api/reunioes` (token derivado do `SESSION_SECRET`). A cada minuto o worker chama `POST /api/interno/reuniao`: o app (`src/lib/reunioes.ts`) faz o resumo com a IA (OpenRouter) e devolve a mensagem (resumo + link do documento) para o grupo dos sócios. Sem IA, ou após 3 falhas, vai só com o link.
 
 Variáveis opcionais: `APP_URL` (link no fim da mensagem, padrão `https://roadmap.useady.com.br`), `WA_PORT` (porta interna, padrão 3100), `WHATSAPP_DESLIGADO=1` (não sobe o worker).
 O Baileys não é oficial: o WhatsApp pode bloquear o número que o usa.

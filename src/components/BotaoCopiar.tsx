@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 
-export function BotaoCopiar({ texto }: { texto: string }) {
+export function BotaoCopiar({ texto, rotulo = "Copiar mensagem" }: { texto: string; rotulo?: string }) {
   const [ok, setOk] = useState(false);
   return (
     <button
@@ -16,7 +16,7 @@ export function BotaoCopiar({ texto }: { texto: string }) {
         }
       }}
     >
-      {ok ? "Copiado ✓" : "Copiar mensagem"}
+      {ok ? "Copiado ✓" : rotulo}
     </button>
   );
 }

@@ -180,6 +180,11 @@ export const whatsapp = pgTable("whatsapp", {
   demandasAtivo: boolean("demandas_ativo").notNull().default(false),
   demandasNumeros: text("demandas_numeros").notNull().default(""), // um número por linha, só dígitos
   demandasObjetivoId: integer("demandas_objetivo_id").references(() => objetivos.id, { onDelete: "set null" }),
+  // Anotações do Gemini da semanal dos sócios: grupo que recebe o resumo e se o envio automático está ligado.
+  reunioesGrupoId: text("reunioes_grupo_id"),
+  reunioesGrupoNome: text("reunioes_grupo_nome"),
+  reunioesAtivo: boolean("reunioes_ativo").notNull().default(false),
+  reunioesEmails: text("reunioes_emails").notNull().default(""), // e-mails dos sócios, um por linha: só reuniões com exatamente esses convidados
   atualizadoEm: timestamp("atualizado_em", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -237,4 +242,20 @@ export const demandaMensagens = pgTable("demanda_mensagens", {
 export const whatsappRecebidas = pgTable("whatsapp_recebidas", {
   msgId: text("msg_id").primaryKey(),
   recebidaEm: timestamp("recebida_em", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Anotações do Gemini de reuniões (semanal dos sócios), mandadas por um Google Apps Script na conta do Rafael.
+// O worker do WhatsApp pede o resumo (feito pela IA) e manda no grupo dos sócios com o link do documento.
+export const reunioes = pgTable("reunioes", {
+  id: serial("id").primaryKey(),
+  recebidaEm: timestamp("recebida_em", { withTimezone: true }).notNull().defaultNow(),
+  docId: text("doc_id").notNull().unique(), // id do Google Doc (evita mandar duas vezes)
+  titulo: text("titulo").notNull(),
+  link: text("link").notNull(),
+  texto: text("texto").notNull(), // conteúdo das anotações
+  resumo: text("resumo"), // feito pela IA; null enquanto não ficou pronto
+  tentativasResumo: integer("tentativas_resumo").notNull().default(0),
+  status: text("status").notNull().default("recebida"), // recebida (só guardada) | pendente (vai para o grupo) | enviada | falhou
+  enviadaEm: timestamp("enviada_em", { withTimezone: true }),
+  erro: text("erro"),
 });
