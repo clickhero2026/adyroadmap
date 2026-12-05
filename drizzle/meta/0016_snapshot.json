@@ -1,5 +1,5 @@
 {
-  "id": "3cdd301d-6275-4f21-a248-c6d151161664",
+  "id": "43ef237e-7810-47d0-b869-a52591421a7c",
   "prevId": "a6204c87-eb28-4853-9a81-000c85fd6039",
   "version": "7",
   "dialect": "postgresql",
@@ -1053,12 +1053,12 @@
           "notNull": true,
           "default": false
         },
-        "reunioes_filtro": {
-          "name": "reunioes_filtro",
+        "reunioes_emails": {
+          "name": "reunioes_emails",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'Semanal'"
+          "default": "''"
         },
         "atualizado_em": {
           "name": "atualizado_em",

@@ -184,7 +184,7 @@ export const whatsapp = pgTable("whatsapp", {
   reunioesGrupoId: text("reunioes_grupo_id"),
   reunioesGrupoNome: text("reunioes_grupo_nome"),
   reunioesAtivo: boolean("reunioes_ativo").notNull().default(false),
-  reunioesFiltro: text("reunioes_filtro").notNull().default("Semanal"), // só documentos com esse texto no título
+  reunioesEmails: text("reunioes_emails").notNull().default(""), // e-mails dos sócios, um por linha: só reuniões com exatamente esses convidados
   atualizadoEm: timestamp("atualizado_em", { withTimezone: true }).notNull().defaultNow(),
 });
 

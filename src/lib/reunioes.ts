@@ -6,7 +6,6 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
 import { ErroValidacao } from "./dados";
 import { dataBR, hojeSP } from "./rotulos";
-import { semAcento } from "./demandas";
 
 export type StatusReuniao = "recebida" | "pendente" | "enviada" | "falhou";
 export type Reuniao = {
@@ -20,7 +19,7 @@ export type Reuniao = {
   enviada_em: string | null;
   erro: string | null;
 };
-export type ConfigReunioes = { grupo_id: string | null; grupo_nome: string | null; ativo: boolean; filtro: string };
+export type ConfigReunioes = { grupo_id: string | null; grupo_nome: string | null; ativo: boolean; emails: string[] };
 
 /** Depois de tantas falhas da IA, manda só com o link (melhor chegar sem resumo do que não chegar). */
 export const MAX_TENTATIVAS_RESUMO = 3;
@@ -46,26 +45,38 @@ export function tokenReunioesValido(req: Request) {
 
 export async function configReunioes(): Promise<ConfigReunioes> {
   const [c] = await db()<{ g: string | null; n: string | null; a: boolean; f: string }[]>`
-    SELECT reunioes_grupo_id AS g, reunioes_grupo_nome AS n, reunioes_ativo AS a, reunioes_filtro AS f FROM whatsapp WHERE id = 1`;
-  return { grupo_id: c?.g ?? null, grupo_nome: c?.n ?? null, ativo: !!c?.a, filtro: c?.f ?? "Semanal" };
+    SELECT reunioes_grupo_id AS g, reunioes_grupo_nome AS n, reunioes_ativo AS a, reunioes_emails AS f FROM whatsapp WHERE id = 1`;
+  return { grupo_id: c?.g ?? null, grupo_nome: c?.n ?? null, ativo: !!c?.a, emails: (c?.f ?? "").split("\n").filter(Boolean) };
 }
 
-export async function salvarConfigReunioes(d: { grupo_id: string; ativo: boolean; filtro: string }) {
+/** E-mails em qualquer formato (vírgula, espaço, linha, maiúsculas) viram uma lista limpa, sem repetição. */
+export function normalizarEmails(texto: string) {
+  return [...new Set(texto.toLowerCase().split(/[\s,;]+/).map((e) => e.trim()).filter(Boolean))].sort();
+}
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+export async function salvarConfigReunioes(d: { grupo_id: string; ativo: boolean; emails: string }) {
   const sql = db();
   const [w] = await sql<{ grupos: { id: string; nome: string }[] }[]>`SELECT grupos FROM whatsapp WHERE id = 1`;
   const grupo = (w?.grupos ?? []).find((g) => g.id === d.grupo_id) ?? null;
   if (d.ativo && !grupo) throw new ErroValidacao("Escolha o grupo dos sócios");
-  const filtro = d.filtro.trim().slice(0, 100);
-  if (!filtro) throw new ErroValidacao("Diga uma palavra do nome da reunião (ex.: Semanal)");
+  const emails = normalizarEmails(d.emails);
+  const errado = emails.find((e) => !EMAIL.test(e));
+  if (errado) throw new ErroValidacao(`E-mail inválido: ${errado}`);
+  if (emails.length < 2 || emails.length > 20) throw new ErroValidacao("Coloque os e-mails dos sócios, um por linha");
   await sql`UPDATE whatsapp SET reunioes_grupo_id = ${grupo?.id ?? null}, reunioes_grupo_nome = ${grupo?.nome ?? null},
-    reunioes_ativo = ${d.ativo}, reunioes_filtro = ${filtro}, atualizado_em = now() WHERE id = 1`;
+    reunioes_ativo = ${d.ativo}, reunioes_emails = ${emails.join("\n")}, atualizado_em = now() WHERE id = 1`;
 }
 
-const confere = (titulo: string, filtro: string) => semAcento(titulo.toLowerCase()).includes(semAcento(filtro.toLowerCase()));
+/** A reunião vale só se os convidados forem exatamente os sócios (nem mais, nem menos). */
+export function mesmosConvidados(convidados: string[], emails: string[]) {
+  const a = normalizarEmails(convidados.join("\n"));
+  return emails.length > 0 && a.length === emails.length && a.every((e, i) => e === emails[i]);
+}
 
 // ---------- recebimento (Apps Script) ----------
 
-export type ReuniaoRecebida = { docId: string; titulo: string; link: string; texto: string };
+export type ReuniaoRecebida = { docId: string; titulo: string; link: string; texto: string; convidados: string[] };
 
 /**
  * Guarda as anotações. Com o envio automático ligado, já fica liberada para o grupo; desligado, só aparece na tela
@@ -83,7 +94,8 @@ export async function receberReuniao(r: ReuniaoRecebida) {
   if (texto.length > MAX_TEXTO) throw new ErroValidacao("texto grande demais");
 
   const cfg = await configReunioes();
-  if (!confere(titulo, cfg.filtro)) return { ignorada: true as const };
+  const convidados = Array.isArray(r.convidados) ? r.convidados.map(String) : [];
+  if (!mesmosConvidados(convidados, cfg.emails)) return { ignorada: true as const };
   const status: StatusReuniao = cfg.ativo && cfg.grupo_id ? "pendente" : "recebida";
   const [nova] = await db()<{ id: number; status: StatusReuniao }[]>`
     INSERT INTO reunioes (doc_id, titulo, link, texto, status) VALUES (${docId}, ${titulo}, ${link}, ${texto}, ${status})
@@ -249,17 +261,22 @@ export async function ultimasReunioes(n = 8) {
 
 // ---------- script do Google ----------
 
-/** Google Apps Script que o Rafael cola em script.google.com (já vem com o endereço, o token e o filtro). */
-export function scriptGoogle(urlPainel: string, filtro: string) {
-  const f = filtro.replace(/['"\\]/g, "");
-  return `// Manda as Anotações do Gemini da reunião "${f}" para o painel do roadmap,
+/**
+ * Google Apps Script que o Rafael cola em script.google.com (já vem com o endereço, o token e os e-mails).
+ * Olha a Agenda: quando termina um evento cujos convidados são exatamente os sócios, procura no Drive as
+ * Anotações do Gemini daquele evento (mesmo título, criadas entre o início e 6 h depois do fim) e manda ao painel.
+ */
+export function scriptGoogle(urlPainel: string, emails: string[]) {
+  const lista = JSON.stringify(emails.map((e) => e.replace(/["\\]/g, "")));
+  return `// Manda as Anotações do Gemini das reuniões dos sócios para o painel do roadmap,
 // que faz o resumo e envia no grupo de WhatsApp dos sócios.
+// Só vale reunião da Agenda cujos convidados são exatamente estes e-mails.
 // Como instalar: cole tudo em script.google.com (Novo projeto), salve, escolha a função "instalar"
 // lá em cima e clique em Executar. Autorize com a sua conta do Google. Pronto: roda sozinho a cada 15 minutos.
 
 const PAINEL = "${urlPainel.replace(/\/$/, "")}/api/reunioes";
 const TOKEN = "${tokenReunioes()}";
-const FILTRO = "${f}";
+const SOCIOS = ${lista};
 
 function instalar() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
@@ -267,35 +284,53 @@ function instalar() {
   verificar();
 }
 
+function soSocios(evento) {
+  const convidados = evento.getGuestList(true).map(function (g) { return g.getEmail().toLowerCase(); })
+    .concat((evento.getCreators() || []).map(function (e) { return e.toLowerCase(); }))
+    .filter(function (e, i, a) { return e.indexOf("resource.calendar.google.com") < 0 && a.indexOf(e) === i; });
+  return { ok: convidados.length === SOCIOS.length && SOCIOS.every(function (e) { return convidados.indexOf(e) >= 0; }), convidados: convidados };
+}
+
 function verificar() {
   const props = PropertiesService.getScriptProperties();
   const enviados = JSON.parse(props.getProperty("enviados") || "[]");
-  const desde = Utilities.formatDate(new Date(Date.now() - 3 * 24 * 3600 * 1000), "UTC", "yyyy-MM-dd'T'HH:mm:ss");
-  const busca = DriveApp.searchFiles(
-    "title contains 'Anotações do Gemini' and title contains '" + FILTRO + "' and modifiedDate > '" + desde + "'" +
-    " and mimeType = 'application/vnd.google-apps.document' and trashed = false"
-  );
-  while (busca.hasNext()) {
-    const arq = busca.next();
-    const id = arq.getId();
-    if (enviados.indexOf(id) >= 0) continue;
-    // Espera 10 minutos depois de criado, para o Gemini terminar de escrever.
-    if (Date.now() - arq.getDateCreated().getTime() < 10 * 60 * 1000) continue;
-    const texto = DocumentApp.openById(id).getBody().getText();
-    const r = UrlFetchApp.fetch(PAINEL, {
-      method: "post",
-      contentType: "application/json",
-      headers: { Authorization: "Bearer " + TOKEN },
-      payload: JSON.stringify({ docId: id, titulo: arq.getName(), link: arq.getUrl(), texto: texto }),
-      muteHttpExceptions: true,
-    });
-    if (r.getResponseCode() === 200) {
-      enviados.push(id);
-      props.setProperty("enviados", JSON.stringify(enviados.slice(-50)));
-    } else {
-      console.log("Painel respondeu " + r.getResponseCode() + ": " + r.getContentText());
+  const agora = new Date();
+  const eventos = CalendarApp.getDefaultCalendar().getEvents(new Date(agora.getTime() - 2 * 24 * 3600 * 1000), agora);
+  eventos.forEach(function (ev) {
+    if (ev.getEndTime().getTime() > agora.getTime()) return; // ainda não acabou
+    const s = soSocios(ev);
+    if (!s.ok) return;
+    const inicio = new Date(ev.getStartTime().getTime() - 15 * 60 * 1000);
+    const limite = new Date(ev.getEndTime().getTime() + 6 * 3600 * 1000);
+    const desde = Utilities.formatDate(inicio, "UTC", "yyyy-MM-dd'T'HH:mm:ss");
+    const titulo = ev.getTitle().replace(/'/g, "\\\\'");
+    const busca = DriveApp.searchFiles(
+      "title contains 'Anotações do Gemini' and title contains '" + titulo + "' and modifiedDate > '" + desde + "'" +
+      " and mimeType = 'application/vnd.google-apps.document' and trashed = false"
+    );
+    while (busca.hasNext()) {
+      const arq = busca.next();
+      const id = arq.getId();
+      const criado = arq.getDateCreated().getTime();
+      if (enviados.indexOf(id) >= 0 || criado < inicio.getTime() || criado > limite.getTime()) continue;
+      // Espera 10 minutos depois de criado, para o Gemini terminar de escrever.
+      if (agora.getTime() - criado < 10 * 60 * 1000) continue;
+      const texto = DocumentApp.openById(id).getBody().getText();
+      const r = UrlFetchApp.fetch(PAINEL, {
+        method: "post",
+        contentType: "application/json",
+        headers: { Authorization: "Bearer " + TOKEN },
+        payload: JSON.stringify({ docId: id, titulo: arq.getName(), link: arq.getUrl(), texto: texto, convidados: s.convidados }),
+        muteHttpExceptions: true,
+      });
+      if (r.getResponseCode() === 200) {
+        enviados.push(id);
+        props.setProperty("enviados", JSON.stringify(enviados.slice(-50)));
+      } else {
+        console.log("Painel respondeu " + r.getResponseCode() + ": " + r.getContentText());
+      }
     }
-  }
+  });
 }
 `;
 }

@@ -17,5 +17,5 @@ CREATE TABLE "reunioes" (
 ALTER TABLE "whatsapp" ADD COLUMN "reunioes_grupo_id" text;--> statement-breakpoint
 ALTER TABLE "whatsapp" ADD COLUMN "reunioes_grupo_nome" text;--> statement-breakpoint
 ALTER TABLE "whatsapp" ADD COLUMN "reunioes_ativo" boolean DEFAULT false NOT NULL;--> statement-breakpoint
-ALTER TABLE "whatsapp" ADD COLUMN "reunioes_filtro" text DEFAULT 'Semanal' NOT NULL;--> statement-breakpoint
+ALTER TABLE "whatsapp" ADD COLUMN "reunioes_emails" text DEFAULT '' NOT NULL;--> statement-breakpoint
 ALTER TABLE "reunioes" ADD CONSTRAINT "reunioes_status_valido" CHECK ("status" IN ('recebida', 'pendente', 'enviada', 'falhou'));

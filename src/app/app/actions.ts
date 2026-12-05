@@ -271,7 +271,7 @@ export async function acaoReunioesSalvar(form: FormData) {
     salvarConfigReunioes({
       grupo_id: String(form.get("reunioes_grupo_id") ?? ""),
       ativo: form.get("reunioes_ativo") === "on",
-      filtro: String(form.get("reunioes_filtro") ?? ""),
+      emails: String(form.get("reunioes_emails") ?? ""),
     }),
   );
 }

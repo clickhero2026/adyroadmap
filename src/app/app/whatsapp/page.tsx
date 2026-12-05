@@ -42,7 +42,7 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
     configReunioes(),
     ultimasReunioes(),
   ]);
-  const script = scriptGoogle(process.env.APP_URL || "https://roadmap.useady.com.br", reu.filtro);
+  const script = scriptGoogle(process.env.APP_URL || "https://roadmap.useady.com.br", reu.emails);
   const temIA = !!iaConfigurada();
   const previa = textoWhatsApp(await resumoRoadmap(desde), hoje);
   const st = NOME_STATUS[e.status] ?? NOME_STATUS.desconectado;
@@ -271,14 +271,14 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
                   ))}
                 </select>
               </label>
-              <label>
-                Nome da reunião contém
-                <input name="reunioes_filtro" defaultValue={reu.filtro} required maxLength={100} />
-              </label>
             </div>
+            <label>
+              E-mails dos sócios (um por linha)
+              <textarea name="reunioes_emails" rows={3} defaultValue={reu.emails.join("\n")} placeholder="Os mesmos do convite do Meet" />
+            </label>
             <p className="small muted" style={{ margin: "0 0 8px" }}>
-              Só entram documentos com esse texto no título (a semanal se chama &quot;Semanal - Marketing | Vendas | Produto&quot;).
-              Se mudar aqui, copie e instale o script de novo.
+              Só entram reuniões da sua Agenda em que os convidados são exatamente esses e-mails, com qualquer nome e em
+              qualquer dia. Se mudar os e-mails, copie e instale o script de novo.
             </p>
             <label className="check">
               <input type="checkbox" name="reunioes_ativo" defaultChecked={reu.ativo} /> Mandar no grupo automaticamente

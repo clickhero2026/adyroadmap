@@ -1,5 +1,5 @@
 // Testes das Anotações do Gemini da semanal dos sócios (src/lib/reunioes.ts): recebimento pelo Apps Script,
-// filtro pelo nome da reunião, resumo pela IA (trocada por funções conhecidas), mensagem para o grupo e reenvio.
+// filtro pelos convidados (só os sócios), resumo pela IA (trocada por funções conhecidas), mensagem para o grupo e reenvio.
 // Precisa de um Postgres vazio em TEST_DATABASE_URL; o banco é recriado do zero.
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
@@ -12,11 +12,13 @@ let sql;
 let r; // src/lib/reunioes.ts
 
 const TITULO = "Semanal - Marketing | Vendas | Produto - 2026/12/04 13:59 GMT-03:00 - Anotações do Gemini";
+const EMAILS = "rafael@clickhero.com.br\njean@vendedormestre.com.br, rainato@marketinglabs.com.br";
 const doc = (extra = {}) => ({
   docId: "1t3IkCGpLXyKOWIXXp5G_hEZWMIvvrxSWJRJ73VOzT7Y",
   titulo: TITULO,
   link: "https://docs.google.com/document/d/1t3IkCGpLXyKOWIXXp5G_hEZWMIvvrxSWJRJ73VOzT7Y/edit",
   texto: "Resumo\nJean vai mandar a tabela de preços na segunda.\nPróximas etapas\n...",
+  convidados: ["rafael@clickhero.com.br", "Jean@VendedorMestre.com.br", "rainato@marketinglabs.com.br"],
   ...extra,
 });
 
@@ -41,7 +43,7 @@ after(async () => {
 beforeEach(async () => {
   r.usarResumidor(async () => "*Decisões*\n• Teste grátis com 3 posts");
   await sql`DELETE FROM reunioes`;
-  await r.salvarConfigReunioes({ grupo_id: SOCIOS, ativo: true, filtro: "Semanal" });
+  await r.salvarConfigReunioes({ grupo_id: SOCIOS, ativo: true, emails: EMAILS });
 });
 
 test("com o envio ligado, a reunião recebida vai para o grupo com resumo e link", async () => {
@@ -69,15 +71,25 @@ test("o mesmo documento não entra duas vezes", async () => {
   assert.equal(n, 1);
 });
 
-test("reunião com outro nome é ignorada (sem acento e sem diferença de maiúsculas)", async () => {
-  const outra = await r.receberReuniao(doc({ docId: "abcdefghij123", titulo: "Alinhamento Diogo - 2026/11/28 09:00 GMT-03:00 - Anotações do Gemini" }));
-  assert.equal(outra.ignorada, true);
-  await r.salvarConfigReunioes({ grupo_id: SOCIOS, ativo: true, filtro: "SEMANAL" });
-  assert.equal((await r.receberReuniao(doc())).nova, true);
+test("só vale reunião com exatamente os sócios como convidados", async () => {
+  const comDiogo = await r.receberReuniao(doc({ docId: "abcdefghij123", convidados: [...doc().convidados, "diogo@ady.com"] }));
+  assert.equal(comDiogo.ignorada, true);
+  const faltaUm = await r.receberReuniao(doc({ docId: "abcdefghij124", convidados: doc().convidados.slice(0, 2) }));
+  assert.equal(faltaUm.ignorada, true);
+  const semLista = await r.receberReuniao(doc({ docId: "abcdefghij125", convidados: undefined }));
+  assert.equal(semLista.ignorada, true);
+  // Nome diferente não importa: vale pelos convidados (maiúsculas não contam).
+  assert.equal((await r.receberReuniao(doc({ titulo: "Reunião extra - 2026/12/10 10:00 GMT-03:00 - Anotações do Gemini" }))).nova, true);
+});
+
+test("e-mails da tela", async () => {
+  assert.deepEqual(r.normalizarEmails(" B@x.com\na@x.com, b@x.com "), ["a@x.com", "b@x.com"]);
+  await assert.rejects(() => r.salvarConfigReunioes({ grupo_id: SOCIOS, ativo: true, emails: "a@x.com\nnao-e-email" }), /inválido/);
+  await assert.rejects(() => r.salvarConfigReunioes({ grupo_id: SOCIOS, ativo: true, emails: "a@x.com" }), /e-mails dos sócios/);
 });
 
 test("com o envio desligado, só guarda; o botão libera para o grupo", async () => {
-  await r.salvarConfigReunioes({ grupo_id: SOCIOS, ativo: false, filtro: "Semanal" });
+  await r.salvarConfigReunioes({ grupo_id: SOCIOS, ativo: false, emails: EMAILS });
   const rec = await r.receberReuniao(doc());
   assert.equal(rec.status, "recebida");
   assert.equal(await r.proximoPasso(), null); // faz o resumo, mas não manda
@@ -119,15 +131,18 @@ test("valida o que chega do Apps Script", async () => {
   await assert.rejects(() => r.receberReuniao(doc({ link: "https://exemplo.com/x" })), /Google Docs/);
   await assert.rejects(() => r.receberReuniao(doc({ texto: "  " })), /texto vazio/);
   await assert.rejects(() => r.receberReuniao(doc({ docId: "../../x" })), /docId/);
-  await assert.rejects(() => r.salvarConfigReunioes({ grupo_id: "", ativo: true, filtro: "Semanal" }), /grupo dos sócios/);
+  await assert.rejects(() => r.salvarConfigReunioes({ grupo_id: "", ativo: true, emails: EMAILS }), /grupo dos sócios/);
 });
 
 test("token do Apps Script", () => {
   const req = (t) => new Request("http://x/api/reunioes", { headers: { authorization: `Bearer ${t}` } });
   assert.equal(r.tokenReunioesValido(req(r.tokenReunioes())), true);
   assert.equal(r.tokenReunioesValido(req("errado")), false);
-  assert.match(r.scriptGoogle("https://roadmap.useady.com.br/", "Semanal"), /https:\/\/roadmap\.useady\.com\.br\/api\/reunioes/);
-  assert.ok(r.scriptGoogle("https://x", "Semanal").includes(r.tokenReunioes()));
+  const script = r.scriptGoogle("https://roadmap.useady.com.br/", ["a@x.com", "b@x.com"]);
+  assert.match(script, /https:\/\/roadmap\.useady\.com\.br\/api\/reunioes/);
+  assert.ok(script.includes(r.tokenReunioes()));
+  assert.ok(script.includes('const SOCIOS = ["a@x.com","b@x.com"];'));
+  new Function(script); // o script gerado é JavaScript válido
 });
 
 test("título sem data usa a data de hoje", () => {
