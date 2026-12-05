@@ -7,8 +7,7 @@ import { textoWhatsApp } from "@/lib/resumo";
 import { dataBR, hojeSP, somarDias } from "@/lib/rotulos";
 import { desdeProximo, estadoWhatsApp, proximoEnvio, ultimosEnvios } from "@/lib/whatsapp";
 import { AtualizarSozinho } from "@/components/AtualizarSozinho";
-import { BotaoCopiar } from "@/components/BotaoCopiar";
-import { configReunioes, MAX_TENTATIVAS_RESUMO, scriptGoogle, textoReuniao, ultimasReunioes } from "@/lib/reunioes";
+import { configReunioes, MAX_TENTATIVAS_RESUMO, textoReuniao, ultimasReunioes } from "@/lib/reunioes";
 import {
   acaoDemandasSalvar,
   acaoReuniaoEnviar,
@@ -42,7 +41,6 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
     configReunioes(),
     ultimasReunioes(),
   ]);
-  const script = scriptGoogle(process.env.APP_URL || "https://roadmap.useady.com.br", reu.emails);
   const temIA = !!iaConfigurada();
   const previa = textoWhatsApp(await resumoRoadmap(desde), hoje);
   const st = NOME_STATUS[e.status] ?? NOME_STATUS.desconectado;
@@ -278,7 +276,7 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
             </label>
             <p className="small muted" style={{ margin: "0 0 8px" }}>
               Só entram reuniões da sua Agenda em que os convidados são exatamente esses e-mails, com qualquer nome e em
-              qualquer dia. Se mudar os e-mails, copie e instale o script de novo.
+              qualquer dia.
             </p>
             <label className="check">
               <input type="checkbox" name="reunioes_ativo" defaultChecked={reu.ativo} /> Mandar no grupo automaticamente
@@ -289,31 +287,6 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
               </button>
             </div>
           </form>
-
-          <h3>Ligar ao seu Google Drive (uma vez só)</h3>
-          <ol className="small">
-            <li>
-              Abra <a href="https://script.google.com/home/projects/create" target="_blank" rel="noreferrer">script.google.com</a>{" "}
-              com a conta do Google onde as reuniões ficam salvas (a mesma que agenda o Meet).
-            </li>
-            <li>Apague o que vier escrito, cole o script abaixo e clique no disquete para salvar.</li>
-            <li>
-              Lá em cima, escolha a função <b>instalar</b> e clique em <b>Executar</b>. O Google pede autorização: escolha sua
-              conta, clique em <b>Avançado</b> e depois em <b>Acessar</b>.
-            </li>
-            <li>Pronto. A cada 15 minutos ele procura anotações novas; a reunião aparece na lista abaixo em até 15 minutos.</li>
-          </ol>
-          <div className="acoes" style={{ marginBottom: 8 }}>
-            <BotaoCopiar texto={script} rotulo="Copiar script" />
-          </div>
-          <details>
-            <summary className="small muted">Ver o script</summary>
-            <pre className="whats" style={{ maxHeight: 260, overflow: "auto" }}>{script}</pre>
-          </details>
-          <p className="small muted">
-            O script tem uma senha só deste painel. Não compartilhe; se vazar, troque o SESSION_SECRET no Easypanel e instale de
-            novo.
-          </p>
 
           <h3>Reuniões recebidas</h3>
           {!reunioes.length && <p className="muted" style={{ margin: 0 }}>Nenhuma ainda.</p>}
