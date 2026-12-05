@@ -6,7 +6,7 @@ import { COR_SAUDE, STATUS_OBJETIVO, dataBR, diasUteisAtras, hojeSP, somarDias }
 import { textoWhatsApp } from "@/lib/resumo";
 import { BotaoCopiar } from "@/components/BotaoCopiar";
 
-const ORDEM_STATUS: Record<string, number> = { atrasado: 0, em_risco: 1, em_dia: 2 };
+const ORDEM_STATUS: Record<string, number> = { atrasado: 0, em_risco: 1, em_dia: 2, pronto: 3 };
 
 export default async function Diretores() {
   const hoje = hojeSP();
@@ -22,7 +22,7 @@ export default async function Diretores() {
   const mes = hojeSP().slice(0, 7);
   // Em acompanhamento: começou ou tem prazo, e ainda não terminou.
   const ativos = objetivos
-    .filter((o) => ["atrasado", "em_risco", "em_dia"].includes(o.status) && (o.fase === "em_andamento" || o.prazo))
+    .filter((o) => ["atrasado", "em_risco", "em_dia", "pronto"].includes(o.status) && (o.fase === "em_andamento" || o.prazo))
     .sort((a, b) => ORDEM_STATUS[a.status] - ORDEM_STATUS[b.status] || (a.prazo ?? "9999").localeCompare(b.prazo ?? "9999"));
   const conta = (s: string) => ativos.filter((o) => o.status === s).length;
   const entreguesMes = objetivos.filter((o) => o.status === "entregue" && (o.entregue_em ?? "").startsWith(mes)).length;
