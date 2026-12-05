@@ -59,7 +59,7 @@ function BarraFases({ itens, alta = false }: { itens: ItemRoadmap[]; alta?: bool
 function Selos({ i }: { i: ItemRoadmap }) {
   if (!i.status) return null;
   const s = STATUS_OBJETIVO[i.status];
-  const mostrarStatus = i.status === "atrasado" || i.status === "em_risco" || i.status === "adiado" || i.status === "pronto";
+  const mostrarStatus = i.status === "atrasado" || i.status === "em_risco" || i.status === "adiado";
   const selos = [];
   if (mostrarStatus) selos.push(<span key="s" className={`badge ${s.cor}`}>{s.nome}</span>);
   if (i.marcacao && i.marcacao !== "adiado") selos.push(<span key="m" className="badge warn">{nomeMarcacao[i.marcacao]}</span>);

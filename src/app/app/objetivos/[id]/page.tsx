@@ -41,6 +41,14 @@ export default async function VerObjetivo({
             </span>
           </div>
         </div>
+        {o.tarefas_total > 0 ? (
+          // Com tarefas, a entrega é automática: vira Entregue quando todas estão concluídas.
+          <p className="small muted" style={{ margin: 0, maxWidth: 260, textAlign: "right" }}>
+            {o.status === "entregue"
+              ? `Entregue em ${dataBR(o.entregue_em)}, quando a última tarefa foi concluída.`
+              : "Vira Entregue sozinho quando todas as tarefas estiverem concluídas."}
+          </p>
+        ) : (
         <form action={acaoMarcarEntregue}>
           <input type="hidden" name="id" value={o.id} />
           {o.entregue_em ? (
@@ -60,6 +68,7 @@ export default async function VerObjetivo({
             </button>
           )}
         </form>
+        )}
       </header>
 
       {erro && <div className="erro">{erro}</div>}

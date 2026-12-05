@@ -23,7 +23,6 @@ export const STATUS_OBJETIVO: Record<string, { nome: string; cor: string }> = {
   em_dia: { nome: "Em dia", cor: "ok" },
   em_risco: { nome: "Em risco", cor: "warn" },
   atrasado: { nome: "Atrasado", cor: "late" },
-  pronto: { nome: "Falta marcar entregue", cor: "ok" },
   entregue: { nome: "Entregue", cor: "done" },
   adiado: { nome: "Adiado", cor: "mute" },
   cancelado: { nome: "Cancelado", cor: "mute" },
