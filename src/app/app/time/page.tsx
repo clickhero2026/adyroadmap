@@ -2,9 +2,10 @@
 // As colunas que dependem do Rafael ficam em destaque; tarefas travadas aparecem numa faixa acima do quadro.
 import Link from "next/link";
 import { exigirAdmin } from "@/lib/auth";
-import { painelDoTime, type TarefaDoTime } from "@/lib/dados";
+import { painelDaAtualizacao, painelDoTime, type TarefaDoTime } from "@/lib/dados";
 import { ETAPAS_AGENTE, FLUXO_AGENTES, NOMES_AGENTES, colunaDoFluxo, dataBR, dataHoraBR, haQuantoTempo, hojeSP } from "@/lib/rotulos";
 import { AtualizarSozinho } from "@/components/AtualizarSozinho";
+import { ProximaAtualizacao } from "@/components/ProximaAtualizacao";
 import { acaoPausarAgentes } from "../actions";
 
 // O orquestrador dá sinal de vida a cada volta (10 min). Sem sinal por 25 min, avisa.
@@ -17,8 +18,8 @@ const ACAO_CARTAO: Record<string, string> = {
   bloqueado: "Responder",
   aguardando_ok: "Ler e aprovar",
   pronto_validar: "Fazer o merge na homologação",
-  em_homologacao: "Testar e mandar para produção",
-  pronto_producao: "Aprovar o PR de produção",
+  em_homologacao: "Testar e aprovar",
+  pronto_producao: "Urgente: aprovar o PR de produção",
   conferir_producao: "Conferir e concluir",
 };
 
@@ -59,7 +60,7 @@ function Cartao({ t, humano }: { t: TarefaDoTime; humano: boolean }) {
 export default async function Time({ searchParams }: { searchParams: Promise<{ erro?: string }> }) {
   await exigirAdmin();
   const { erro } = await searchParams;
-  const { estado, cartoes, tarefas } = await painelDoTime();
+  const [{ estado, cartoes, tarefas }, atualizacao] = await Promise.all([painelDoTime(), painelDaAtualizacao()]);
   const minutos = estado.ultimo_contato ? (Date.now() - new Date(estado.ultimo_contato).getTime()) / 60000 : null;
   const online = minutos !== null && minutos <= LIMITE_MIN;
 
@@ -152,6 +153,8 @@ export default async function Time({ searchParams }: { searchParams: Promise<{ e
           </ul>
         </section>
       )}
+
+      <ProximaAtualizacao p={atualizacao} conferir={tarefas.filter((t) => t.etapa_agente === "conferir_producao")} />
 
       <div className="kanban-rolagem">
         <ol className="kanban" style={{ ["--cols" as string]: FLUXO_AGENTES.length }}>

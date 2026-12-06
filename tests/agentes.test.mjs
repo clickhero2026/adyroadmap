@@ -302,3 +302,180 @@ test("quadro do Time: cada coluna é só vez do Rafael ou só vez dos agentes", 
   }
   assert.equal(r.colunaDoFluxo({ etapa_agente: "para_producao", status: "em_validacao" }, true), "preparar");
 });
+
+// ---------- atualização em lote (06/12) ----------
+// Datas fixas em São Paulo (UTC-3): 08/12/2026 é terça, 11/12/2026 é sexta.
+const SP = (s) => new Date(`${s}-03:00`);
+
+async function naHomologacao(n) {
+  const id = await ateHomologacao();
+  await sql`UPDATE tarefas SET link = ${`https://github.com/o/r/pull/${n}`} WHERE id = ${id}`;
+  await d.situacaoDoPr(id, { situacao: "mergeado", base: "hmg" });
+  return id;
+}
+
+async function limparAtualizacoes() {
+  await sql`UPDATE tarefas SET atualizacao_id = NULL, etapa_agente = NULL WHERE etapa_agente = 'na_atualizacao' OR atualizacao_id IS NOT NULL`;
+  await sql`DELETE FROM atualizacoes`;
+}
+
+test("agenda: próxima janela é terça ou sexta às 22h de São Paulo", async () => {
+  const r = await import("../src/lib/rotulos.ts");
+  assert.equal(r.proximaJanela(SP("2026-12-07T10:00:00")).toISOString(), SP("2026-12-08T22:00:00").toISOString(), "segunda → terça");
+  assert.equal(r.proximaJanela(SP("2026-12-08T21:59:00")).toISOString(), SP("2026-12-08T22:00:00").toISOString(), "terça antes das 22h → hoje");
+  assert.equal(r.proximaJanela(SP("2026-12-08T22:30:00")).toISOString(), SP("2026-12-11T22:00:00").toISOString(), "terça depois das 22h → sexta");
+  assert.equal(r.proximaJanela(SP("2026-12-12T09:00:00")).toISOString(), SP("2026-12-15T22:00:00").toISOString(), "sábado → terça");
+  assert.ok(r.horaDeMontar(SP("2026-12-08T12:00:00")));
+  assert.ok(!r.horaDeMontar(SP("2026-12-08T11:59:00")), "antes do meio-dia ainda não monta");
+  assert.ok(!r.horaDeMontar(SP("2026-12-09T15:00:00")), "quarta não é dia");
+  assert.equal(r.janelaBR(SP("2026-12-11T22:00:00")), "sexta, 11/12 às 22h");
+});
+
+test("lote: aprovadas esperam, juntam no dia, Rafael aprova e o merge é no horário", async () => {
+  await limparAtualizacoes();
+  const a1 = await naHomologacao(101);
+  const a2 = await naHomologacao(102);
+  await d.mandarParaAtualizacao(a1, "Rafael");
+  await d.mandarParaAtualizacao(a2, "Rafael", "Pode ir");
+  let t = await d.buscarTarefa(a1);
+  assert.equal(t.etapa_agente, "na_atualizacao");
+  assert.equal(t.status, "em_validacao");
+  assert.ok(!(await d.filaDosAgentes()).tarefas.some((x) => x.id === a1), "nenhum agente pega na hora");
+  assert.match((await d.listarEventos(a1)).at(-1).texto, /próxima atualização[\s\S]*pull\/101/);
+
+  // Fora do dia (quarta) ou antes do meio-dia: nada acontece.
+  assert.deepEqual(await d.acaoDaAtualizacao(SP("2026-12-09T15:00:00")), { acao: null });
+  assert.deepEqual(await d.acaoDaAtualizacao(SP("2026-12-08T10:00:00")), { acao: null });
+  assert.equal((await d.painelDaAtualizacao()).esperando.length, 2);
+
+  // Terça meio-dia: junta as duas e manda montar, com o histórico (o agente acha os PRs da hmg nele).
+  let r = await d.acaoDaAtualizacao(SP("2026-12-08T12:05:00"));
+  assert.equal(r.acao, "montar");
+  assert.deepEqual(r.tarefas.map((x) => x.id), [a1, a2]);
+  assert.ok(r.tarefas[0].eventos.some((e) => /pull\/101/.test(e.texto)));
+  const aid = r.atualizacao.id;
+  await d.resultadoDaAtualizacao(aid, { status: "montando" });
+  assert.deepEqual(await d.acaoDaAtualizacao(SP("2026-12-08T12:10:00")), { acao: null }, "montando: não monta duas vezes");
+  await rejeita(d.resultadoDaAtualizacao(aid, { status: "publicada" }), /não pode ir/);
+  await rejeita(d.resultadoDaAtualizacao(aid, { status: "pronta" }), /link do PR/);
+  await d.resultadoDaAtualizacao(aid, { status: "pronta", link: "https://github.com/o/r/pull/200", resumo: "Duas melhorias" });
+  assert.match((await d.listarEventos(a1)).at(-1).texto, /pull\/200/);
+
+  // Sem aprovação, o horário passa e nada sobe.
+  assert.deepEqual(await d.acaoDaAtualizacao(SP("2026-12-08T22:05:00")), { acao: null });
+
+  // Aprovada na quarta: sobe na sexta às 22h.
+  await d.aprovarAtualizacao(aid, "Rafael", SP("2026-12-09T09:00:00"));
+  let p = await d.painelDaAtualizacao();
+  assert.equal(p.aberta.status, "aprovada");
+  assert.equal(new Date(p.aberta.janela).toISOString(), SP("2026-12-11T22:00:00").toISOString());
+  assert.deepEqual(await d.acaoDaAtualizacao(SP("2026-12-11T21:59:00")), { acao: null });
+  r = await d.acaoDaAtualizacao(SP("2026-12-11T22:01:00"));
+  assert.equal(r.acao, "publicar");
+  assert.equal(r.atualizacao.link, "https://github.com/o/r/pull/200");
+
+  await d.resultadoDaAtualizacao(aid, { status: "publicada" });
+  t = await d.buscarTarefa(a2);
+  assert.equal(t.etapa_agente, "conferir_producao");
+  await d.confirmarVariasProducao([a1, a2], "Rafael");
+  assert.equal((await d.buscarTarefa(a1)).status, "concluida");
+  assert.equal((await d.listarEventos(a2)).at(-1).tipo, "publicado");
+  p = await d.painelDaAtualizacao();
+  assert.equal(p.aberta, null);
+  assert.equal(p.recentes[0].id, aid);
+});
+
+test("lote: tarefa que não coube volta para a homologação; tirar uma tarefa remonta e derruba a aprovação", async () => {
+  await limparAtualizacoes();
+  const [a, b, c] = [await naHomologacao(111), await naHomologacao(112), await naHomologacao(113)];
+  for (const id of [a, b, c]) await d.mandarParaAtualizacao(id, "Rafael");
+  await d.montarAtualizacaoAgora();
+  let r = await d.acaoDaAtualizacao(SP("2026-12-09T15:00:00"));
+  assert.equal(r.acao, "montar", "Montar agora vale em qualquer dia");
+  const aid = r.atualizacao.id;
+  await d.resultadoDaAtualizacao(aid, { status: "montando" });
+  await rejeita(d.tirarDaAtualizacao(a, "Rafael"), /montando/);
+  await rejeita(d.resultadoDaAtualizacao(aid, { status: "pronta", link: "https://github.com/o/r/pull/300", fora: [{ id: 999999 }] }), /não está nesta/);
+  await d.resultadoDaAtualizacao(aid, {
+    status: "pronta",
+    link: "https://github.com/o/r/pull/300",
+    fora: [{ id: c, motivo: "Depende de outra mudança que ainda não foi aprovada." }],
+  });
+  let t = await d.buscarTarefa(c);
+  assert.equal(t.etapa_agente, "em_homologacao");
+  assert.equal(t.atualizacao_id, null);
+  assert.match((await d.listarEventos(c)).at(-1).texto, /ficou fora[\s\S]*Depende de outra/);
+
+  await d.aprovarAtualizacao(aid, "Rafael");
+  await d.tirarDaAtualizacao(a, "Rafael");
+  assert.equal((await d.buscarTarefa(a)).etapa_agente, "em_homologacao");
+  r = await d.acaoDaAtualizacao(SP("2026-12-09T15:00:00"));
+  assert.equal(r.acao, "montar", "o pacote é montado de novo sem ela");
+  assert.equal(r.atualizacao.aprovada_por, null, "a aprovação cai porque o conteúdo mudou");
+  assert.deepEqual(r.tarefas.map((x) => x.id), [b]);
+
+  // Nenhuma tarefa coube: cancela sem PR.
+  await d.resultadoDaAtualizacao(aid, { status: "montando" });
+  await d.resultadoDaAtualizacao(aid, { status: "pronta", fora: [{ id: b, motivo: "Conflito" }] });
+  assert.equal((await sql`SELECT status FROM atualizacoes WHERE id = ${aid}`)[0].status, "cancelada");
+  assert.equal((await d.buscarTarefa(b)).etapa_agente, "em_homologacao");
+  await d.mandarParaAtualizacao(b, "Rafael");
+  await d.montarAtualizacaoAgora();
+  r = await d.acaoDaAtualizacao(SP("2026-12-09T15:00:00"));
+  const aid2 = r.atualizacao.id;
+
+  // Urgente tira do pacote e vai pelo caminho de uma tarefa só. Pacote vazio é cancelado.
+  await d.mandarParaProducao(b, "Rafael");
+  assert.equal((await d.buscarTarefa(b)).etapa_agente, "para_producao");
+  assert.equal((await d.painelDaAtualizacao()).aberta, null);
+  assert.equal((await sql`SELECT status FROM atualizacoes WHERE id = ${aid2}`)[0].status, "cancelada");
+});
+
+test("lote: aprovada não recebe tarefa nova; travada tenta de novo; desfazer volta as tarefas para a homologação", async () => {
+  await limparAtualizacoes();
+  const a = await naHomologacao(121);
+  await d.mandarParaAtualizacao(a, "Rafael");
+  let r = await d.acaoDaAtualizacao(SP("2026-12-08T13:00:00"));
+  const aid = r.atualizacao.id;
+  await d.resultadoDaAtualizacao(aid, { status: "montando" });
+  await d.resultadoDaAtualizacao(aid, { status: "pronta", link: "https://github.com/o/r/pull/400" });
+  await d.aprovarAtualizacao(aid, "Rafael", SP("2026-12-08T14:00:00"));
+
+  const nova = await naHomologacao(122);
+  await d.mandarParaAtualizacao(nova, "Rafael");
+  r = await d.acaoDaAtualizacao(SP("2026-12-08T15:00:00"));
+  assert.deepEqual(r, { acao: null }, "a aprovada não muda; a nova espera a próxima");
+  await rejeita(d.montarAtualizacaoAgora(), /já está aprovada/);
+
+  // Testes falharam no horário: para e espera o Rafael.
+  r = await d.acaoDaAtualizacao(SP("2026-12-08T22:00:00"));
+  assert.equal(r.acao, "publicar");
+  await rejeita(d.resultadoDaAtualizacao(aid, { status: "travada" }), /Explique/);
+  await d.resultadoDaAtualizacao(aid, { status: "travada", erro: "Os testes do PR falharam" });
+  assert.equal((await d.painelDaAtualizacao()).aberta.erro, "Os testes do PR falharam");
+  await d.montarAtualizacaoAgora();
+  r = await d.acaoDaAtualizacao(SP("2026-12-09T09:00:00"));
+  assert.equal(r.acao, "montar");
+  assert.deepEqual(r.tarefas.map((x) => x.id).sort(), [a, nova].sort(), "ao tentar de novo, leva também a nova");
+
+  await d.resultadoDaAtualizacao(aid, { status: "montando" });
+  await d.resultadoDaAtualizacao(aid, { status: "pronta", link: "https://github.com/o/r/pull/401" });
+  await d.aprovarAtualizacao(aid, "Rafael", SP("2026-12-09T10:00:00"));
+  await d.resultadoDaAtualizacao(aid, { status: "publicada" });
+  await d.confirmarProducao(a, "Rafael");
+
+  await d.desfazerAtualizacao(aid);
+  r = await d.acaoDaAtualizacao(SP("2026-12-12T10:00:00"));
+  assert.equal(r.acao, "desfazer");
+  await d.resultadoDaAtualizacao(aid, { status: "falhou_desfazer", erro: "Conflito ao desfazer" });
+  assert.equal((await d.painelDaAtualizacao()).recentes[0].erro, "Conflito ao desfazer");
+  await d.desfazerAtualizacao(aid);
+  await d.resultadoDaAtualizacao(aid, { status: "desfeita", link: "https://github.com/o/r/pull/402" });
+  for (const id of [a, nova]) {
+    const t = await d.buscarTarefa(id);
+    assert.equal(t.etapa_agente, "em_homologacao", `tarefa ${id} volta para a homologação`);
+    assert.equal(t.status, "em_validacao");
+    assert.match((await d.listarEventos(id)).at(-1).texto, /desfeita[\s\S]*pull\/402/);
+  }
+  await rejeita(d.desfazerAtualizacao(aid), /publicada/);
+});

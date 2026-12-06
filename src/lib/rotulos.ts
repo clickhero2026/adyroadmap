@@ -113,11 +113,14 @@ export const COR_SAUDE: Record<string, { nome: string; emoji: string; frase: str
 
 /**
  * Etapas de uma tarefa no time de agentes. `vez` diz quem precisa agir:
- * "agentes" (o orquestrador pega na próxima volta) ou "rafael" (espera alguém no painel).
- * A lista de chaves precisa bater com a CHECK da migration 0015_conferir_producao.
+ * "agentes" (o orquestrador pega na próxima volta), "rafael" (espera alguém no painel)
+ * ou "ninguem" (espera o horário da próxima atualização).
+ * A lista de chaves precisa bater com a CHECK da migration 0018_atualizacoes.
  * Depois do PR para a hmg: pronto_validar (merge na hmg) → em_homologacao (Rafael testa) →
- * para_producao (agente monta o PR para a dev só com esta mudança) → pronto_producao (Rafael aprova) →
- * conferir_producao (Rafael confere no app de verdade e confirma) → concluída.
+ * na_atualizacao (espera a próxima atualização em lote; ver AGENDA_ATUALIZACAO) → conferir_producao
+ * (Rafael confere no app de verdade e confirma) → concluída.
+ * Urgente (fora do lote): em_homologacao → para_producao (agente monta o PR só com esta mudança) →
+ * pronto_producao (Rafael faz o merge) → conferir_producao.
  */
 export const ETAPAS_AGENTE = {
   na_fila: { nome: "Na fila", vez: "agentes", cor: "mute" },
@@ -129,12 +132,69 @@ export const ETAPAS_AGENTE = {
   ajuste: { nome: "Ajuste pedido", vez: "agentes", cor: "ok" },
   pronto_validar: { nome: "PR para a homologação", vez: "rafael", cor: "done" },
   em_homologacao: { nome: "Na homologação: testar", vez: "rafael", cor: "warn" },
-  para_producao: { nome: "Preparando a produção", vez: "agentes", cor: "ok" },
+  na_atualizacao: { nome: "Na próxima atualização", vez: "ninguem", cor: "done" },
+  para_producao: { nome: "Urgente: preparando a produção", vez: "agentes", cor: "ok" },
   pronto_producao: { nome: "PR de produção para aprovar", vez: "rafael", cor: "done" },
   conferir_producao: { nome: "Conferir em produção", vez: "rafael", cor: "warn" },
   bloqueado: { nome: "Precisa de você", vez: "rafael", cor: "late" },
-} as const;
+} as const satisfies Record<string, { nome: string; vez: "agentes" | "rafael" | "ninguem"; cor: string }>;
 export type EtapaAgente = keyof typeof ETAPAS_AGENTE;
+
+// ---------- Atualização em lote (06/12, Rafael) ----------
+
+/**
+ * Quando as tarefas aprovadas na homologação sobem juntas para produção. Horário de São Paulo.
+ * dias: 0 = domingo (terça e sexta). Às `horaMontar` um agente junta as tarefas num PR só;
+ * o Rafael aprova o pacote e às `horaPublicar` o orquestrador faz o merge, se os testes passarem.
+ */
+export const AGENDA_ATUALIZACAO = { dias: [2, 5], horaMontar: 12, horaPublicar: 22 };
+export type AgendaAtualizacao = typeof AGENDA_ATUALIZACAO;
+
+const NOME_DIA = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+
+/** Dia da semana e hora em São Paulo (UTC-3, sem horário de verão desde 2019). */
+export function agoraSP(d = new Date()) {
+  const sp = new Date(d.getTime() - 3 * 3600_000);
+  return { dia: sp.getUTCDay(), hora: sp.getUTCHours(), data: sp.toISOString().slice(0, 10) };
+}
+
+/** Próximo horário de publicação depois de `agora` (ex.: sexta 22h). */
+export function proximaJanela(agora = new Date(), agenda: AgendaAtualizacao = AGENDA_ATUALIZACAO) {
+  for (let i = 0; i <= 7; i++) {
+    const { dia, data } = agoraSP(new Date(agora.getTime() + i * 86400_000));
+    if (!agenda.dias.includes(dia)) continue;
+    const j = new Date(`${data}T${String(agenda.horaPublicar).padStart(2, "0")}:00:00-03:00`);
+    if (j.getTime() > agora.getTime()) return j;
+  }
+  throw new Error("Agenda da atualização sem dias");
+}
+
+/** Já passou da hora de montar o pacote de hoje? (dia de atualização, entre a hora de montar e a de publicar) */
+export function horaDeMontar(agora = new Date(), agenda: AgendaAtualizacao = AGENDA_ATUALIZACAO) {
+  const { dia, hora } = agoraSP(agora);
+  return agenda.dias.includes(dia) && hora >= agenda.horaMontar && hora < agenda.horaPublicar;
+}
+
+/** "sexta, 12/12 às 22h" */
+export function janelaBR(d: string | Date) {
+  const x = new Date(d);
+  const { dia } = agoraSP(x);
+  const data = x.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" });
+  const hora = x.toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).replace(":00", "h");
+  return `${NOME_DIA[dia]}, ${data} às ${hora}`;
+}
+
+export const STATUS_ATUALIZACAO: Record<string, { nome: string; cor: string }> = {
+  montar: { nome: "Esperando um agente montar", cor: "mute" },
+  montando: { nome: "Um agente está montando", cor: "ok" },
+  pronta: { nome: "Pronta: falta sua aprovação", cor: "warn" },
+  aprovada: { nome: "Aprovada: sobe no horário", cor: "done" },
+  publicada: { nome: "Publicada", cor: "done" },
+  travada: { nome: "Parou: precisa de você", cor: "late" },
+  cancelada: { nome: "Cancelada", cor: "mute" },
+  desfazer: { nome: "Desfazendo", cor: "late" },
+  desfeita: { nome: "Desfeita", cor: "mute" },
+};
 
 export const NOMES_AGENTES: Record<string, string> = {
   orquestrador: "Orquestrador",
@@ -189,9 +249,10 @@ export const FLUXO_AGENTES = [
   { chave: "aprovar", nome: "Aprovar a spec", dica: "Sua vez: leia e aprove ou peça ajuste", humano: true },
   { chave: "codigo", nome: "Programando", dica: "Os agentes estão fazendo", humano: false },
   { chave: "revisao", nome: "Em revisão", dica: "O revisor confere e testa", humano: false },
-  { chave: "homologacao", nome: "Testar na homologação", dica: "Sua vez: merge na homologação, teste e mande para produção", humano: true },
-  { chave: "preparar", nome: "Preparando produção", dica: "Um agente monta o PR só com esta mudança", humano: false },
-  { chave: "publicar", nome: "Aprovar produção", dica: "Sua vez: faça o merge do PR de produção", humano: true },
+  { chave: "homologacao", nome: "Testar na homologação", dica: "Sua vez: merge na homologação, teste e aprove", humano: true },
+  { chave: "atualizacao", nome: "Próxima atualização", dica: "Sobem juntas na terça ou na sexta, às 22h", humano: false },
+  { chave: "preparar", nome: "Urgente: preparando", dica: "Um agente monta o PR só com esta mudança", humano: false },
+  { chave: "publicar", nome: "Urgente: aprovar", dica: "Sua vez: faça o merge do PR de produção", humano: true },
   { chave: "conferir", nome: "Conferir em produção", dica: "Sua vez: veja no app de verdade e confirme", humano: true },
   { chave: "producao", nome: "Em produção", dica: "Conferidas nos últimos 14 dias", humano: false },
 ] as const;
@@ -217,6 +278,8 @@ export function colunaDoFluxo(t: { etapa_agente: EtapaAgente | null; status: str
     case "pronto_validar":
     case "em_homologacao":
       return "homologacao";
+    case "na_atualizacao":
+      return "atualizacao";
     case "para_producao":
       return "preparar";
     case "pronto_producao":

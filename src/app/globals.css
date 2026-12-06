@@ -518,3 +518,13 @@ pre.whats { white-space: pre-wrap; font-family: var(--font-body, inherit); font-
 .kcard-acao { font-size: 12.5px; font-weight: 700; color: #8a560a; background: #fdf0d6; border-radius: 6px; padding: 3px 8px; align-self: flex-start; }
 .kcard.travada .kcard-acao { color: #9b2c2c; background: #fde3e1; }
 .kcard-tempo { font-size: 11.5px; color: var(--muted); }
+
+/* Próxima atualização (lote para produção) na tela Time */
+.atualizacao.sua-vez { border: 2px solid var(--warn); }
+.atu-pacote { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+.atu-pacote p { margin: 0; }
+.atu-lista { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.atu-check { display: flex; gap: 8px; align-items: center; }
+.atu-recente { font-size: 14px; }
+.atu-desfazer summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.atu-desfazer[open] summary { margin-bottom: 8px; }

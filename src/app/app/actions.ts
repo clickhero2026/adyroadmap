@@ -22,6 +22,13 @@ import {
   salvarObjetivo,
   aprovarSpec,
   mandarParaProducao,
+  mandarParaAtualizacao,
+  tirarDaAtualizacao,
+  montarAtualizacaoAgora,
+  aprovarAtualizacao,
+  cancelarAprovacaoAtualizacao,
+  desfazerAtualizacao,
+  confirmarVariasProducao,
   confirmarProducao,
   anexarNaTarefa,
   criarTarefaComAnexos,
@@ -136,6 +143,41 @@ export async function acaoAprovarSpec(form: FormData) {
 
 export async function acaoMandarProducao(form: FormData) {
   await naTarefa(form, (id, autor) => mandarParaProducao(id, autor, form.get("texto"), arquivos(form)));
+}
+
+export async function acaoMandarAtualizacao(form: FormData) {
+  await naTarefa(form, (id, autor) => mandarParaAtualizacao(id, autor, form.get("texto"), arquivos(form)));
+}
+
+export async function acaoTirarDaAtualizacao(form: FormData) {
+  await naTarefa(form, (id, autor) => tirarDaAtualizacao(id, autor));
+}
+
+// Atualização em lote (tela Time).
+async function naAtualizacao(form: FormData, fn: (id: number, autor: string) => Promise<unknown>) {
+  const eu = await exigirAdmin();
+  await tentar(destinoDe(form, "/app/time"), () => fn(Number(form.get("atualizacao")), eu.nome));
+}
+
+export async function acaoMontarAtualizacao(form: FormData) {
+  await naAtualizacao(form, () => montarAtualizacaoAgora());
+}
+
+export async function acaoAprovarAtualizacao(form: FormData) {
+  await naAtualizacao(form, (id, autor) => aprovarAtualizacao(id, autor));
+}
+
+export async function acaoCancelarAprovacao(form: FormData) {
+  await naAtualizacao(form, (id) => cancelarAprovacaoAtualizacao(id));
+}
+
+export async function acaoDesfazerAtualizacao(form: FormData) {
+  await naAtualizacao(form, (id) => desfazerAtualizacao(id));
+}
+
+export async function acaoConfirmarVarias(form: FormData) {
+  const ids = form.getAll("tarefa").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  await naAtualizacao(form, (_id, autor) => confirmarVariasProducao(ids, autor));
 }
 
 export async function acaoConfirmarProducao(form: FormData) {
