@@ -96,7 +96,11 @@ O painel é a tela do time de agentes (Claude Code na VPS). O fluxo:
 2. O orquestrador escreve a spec no histórico e muda a etapa para **Spec para aprovar**.
 3. O Rafael clica **Aprovar spec** (ou **Pedir ajuste**, com comentário). Só depois da aprovação os agentes podem programar.
 4. Os agentes programam, revisam e abrem o PR para `hmg`. A etapa vira **PR pronto para validar** e o status, Em validação.
-5. O Rafael testa, faz o merge e marca a tarefa como Concluída (ela sai do time sozinha).
+5. O Rafael faz o merge na `hmg`, testa na homologação e clica **Aprovado, vai na próxima atualização**.
+6. **Atualização em lote** (terça e sexta; agenda em `AGENDA_ATUALIZACAO`, `src/lib/rotulos.ts`): ao meio-dia o painel junta as tarefas aprovadas num pacote e um agente monta um PR único para a `dev` só com os commits delas (tarefa que não cabe volta para a homologação com o motivo). O Rafael clica **Aprovar pacote** na tela Time e às 22h o orquestrador faz o merge, se os testes passarem. Assim o app reinicia duas vezes por semana, não a cada tarefa.
+7. Depois da publicação, o Rafael confere no app e confirma as tarefas numa lista só, na tela Time. Se algo quebrou, **Desfazer esta atualização** abre e faz o merge do PR que volta a produção para antes dela.
+
+**Urgente: enviar agora** (na tarefa) mantém o caminho de uma tarefa só: um agente abre o PR para a `dev` só com ela e o Rafael faz o merge.
 
 A etapa do agente fica separada do status, e só estas etapas mexem no status: Spec aprovada, Programando, Em revisão e Ajuste pedido levam para Fazendo; PR pronto para validar leva para Em validação; Precisa de você leva para Bloqueada.
 A tela **Time** mostra os agentes, o que espera o Rafael e o botão de pausa. Se o orquestrador informar um erro (por exemplo, token do GitHub recusado), aparece uma faixa vermelha no topo de todas as telas.
@@ -109,4 +113,6 @@ Rotas do orquestrador, com `Authorization: Bearer $AGENTES_API_TOKEN` (o `API_TO
 | GET | `/api/agentes/tarefas/:id` | Tarefa com histórico |
 | PATCH | `/api/agentes/tarefas/:id` | `{etapa, agente?, link?, texto?, autor?}`. Etapas: `spec`, `aguardando_ok`, `codando`, `em_revisao`, `pronto_validar` (exige link do PR), `bloqueado` |
 | POST | `/api/agentes/tarefas/:id/eventos` | `{autor, texto, tecnico?}`: registra no histórico. `tecnico: true` guarda detalhes para os agentes, que a tela mostra fechados (o Rafael lê só o resumo simples) |
+| GET | `/api/agentes/atualizacao` | O que fazer com a atualização em lote: `{acao: null}` ou `{acao: "montar" \| "publicar" \| "desfazer", atualizacao, tarefas}`. No dia e na hora de montar, junta as tarefas aprovadas no pacote |
+| PATCH | `/api/agentes/atualizacoes/:id` | Resultado: `{status: "montando"}`, `{status: "pronta", link, resumo, tecnico, fora: [{id, motivo}]}`, `{status: "travada", erro}`, `{status: "publicada"}`, `{status: "desfeita", link}` ou `{status: "falhou_desfazer", erro}` |
 | POST | `/api/agentes/batida` | `{agentes: [{nome, tarefa_id, acao}], erro}`: sinal de vida a cada volta. Responde `{pausado}`. `erro: null` limpa o alerta |

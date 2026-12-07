@@ -1,7 +1,16 @@
 // Leitura das views e escrita nas tabelas. Usado pelas telas, pelas server actions e pela API.
 import { db } from "./db";
 import { hashSenha } from "../../scripts/lib/senha.mjs";
-import { ETAPAS_AGENTE, STATUS_TAREFA, type EtapaAgente, type StatusTarefa } from "./rotulos";
+import {
+  AGENDA_ATUALIZACAO,
+  ETAPAS_AGENTE,
+  STATUS_TAREFA,
+  horaDeMontar,
+  proximaJanela,
+  type AgendaAtualizacao,
+  type EtapaAgente,
+  type StatusTarefa,
+} from "./rotulos";
 
 export type Area = { id: number; nome: string; ordem: number; icone: string | null; pct: number; objetivos: number; entregues: number };
 
@@ -53,6 +62,7 @@ export type Tarefa = {
   descricao: string | null;
   etapa_agente: EtapaAgente | null;
   agente: string | null;
+  atualizacao_id: number | null;
 };
 
 export async function listarAreas() {
@@ -84,7 +94,7 @@ export async function buscarObjetivo(id: number) {
 
 // Colunas novas (descrição e etapa dos agentes) vêm da tabela; a view v_tarefas guarda as colunas de quando foi criada.
 const camposTarefa = () => db()`t.id, t.objetivo_id, o.nome AS objetivo_nome, t.titulo, t.status, t.peso, t.responsavel,
-           t.prazo, t.iniciada_em, t.concluida_em, t.link, t.situacao, t.sem_prazo, tt.descricao, tt.etapa_agente, tt.agente`;
+           t.prazo, t.iniciada_em, t.concluida_em, t.link, t.situacao, t.sem_prazo, tt.descricao, tt.etapa_agente, tt.agente, tt.atualizacao_id`;
 
 export async function listarTarefas(filtro: { objetivoId?: number } = {}) {
   const sql = db();
@@ -492,6 +502,7 @@ const STATUS_DA_ETAPA: Partial<Record<EtapaAgente, StatusTarefa>> = {
   ajuste: "fazendo",
   pronto_validar: "em_validacao",
   em_homologacao: "em_validacao",
+  na_atualizacao: "em_validacao",
   para_producao: "em_validacao",
   pronto_producao: "em_validacao",
   conferir_producao: "em_validacao",
@@ -570,6 +581,7 @@ export async function pedirAjuste(id: number, autor: string, pedido: unknown, ar
 export async function tirarDosAgentes(id: number, autor: string) {
   const t = await tarefaComAgentes(id);
   if (!t.etapa_agente) throw new ErroValidacao("A tarefa não está com os agentes");
+  await soltarDaAtualizacao(t);
   await mudarEtapa(t, null, { agente: null });
   await db()`UPDATE agentes SET tarefa_id = NULL WHERE tarefa_id = ${id}`;
   await registrarEvento(id, autor, "retirada", "Tirada dos agentes");
@@ -588,27 +600,49 @@ async function caminhoDeProducao(id: number) {
 const PR_GITHUB = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/i;
 
 /**
- * Rafael testou na homologação e manda para produção. Um agente monta o PR para a `dev` só com esta mudança.
- * Vale para a tarefa que está na homologação e também para tarefa fora do time com link de PR
- * (ex.: concluída antes deste passo existir, ou PR herdado), para levar o que ficou só na hmg.
+ * Pode ir para produção? Tarefa na homologação (ou com o PR esperando o merge na hmg: o Rafael pode ter
+ * feito o merge e testado antes de o orquestrador perceber) ou fora do time com link de PR
+ * (concluída antes deste passo existir, ou PR herdado), para levar o que ficou só na hmg.
  */
-export async function mandarParaProducao(id: number, autor: string, obs?: unknown, arquivos: ArquivoEnviado[] = []) {
-  const t = await tarefaComAgentes(id);
+function conferirProntaParaProducao(t: Tarefa, aceitas: EtapaAgente[]) {
   if (t.status === "cancelada") throw new ErroValidacao("Tarefa cancelada não vai para produção");
-  // Também em "PR para a homologação": o Rafael pode ter feito o merge e testado antes de o orquestrador perceber.
-  // Se o PR não entrou na hmg, o orquestrador trava a tarefa explicando, sem abrir nada.
-  if (t.etapa_agente && t.etapa_agente !== "em_homologacao" && t.etapa_agente !== "pronto_validar") {
+  if (t.etapa_agente && !aceitas.includes(t.etapa_agente)) {
     throw new ErroValidacao("A tarefa ainda não está pronta na homologação");
   }
   if (!t.etapa_agente && !PR_GITHUB.test(t.link ?? "")) {
     throw new ErroValidacao("A tarefa precisa do link do PR da homologação para ir para produção");
   }
+}
+
+/**
+ * Caminho normal (06/12): Rafael testou na homologação e aprovou. A tarefa espera a próxima atualização em lote
+ * (terça ou sexta, 22h), quando sobe junto com as outras aprovadas.
+ */
+export async function mandarParaAtualizacao(id: number, autor: string, obs?: unknown, arquivos: ArquivoEnviado[] = []) {
+  const t = await tarefaComAgentes(id);
+  conferirProntaParaProducao(t, ["em_homologacao", "pronto_validar"]);
   const prontos = await prepararAnexos(arquivos);
+  await mudarEtapa(t, "na_atualizacao", { agente: null });
+  const frase = texto(obs, 5000) ?? "Testado na homologação. Vai na próxima atualização";
+  const ev = await registrarEvento(id, autor, "producao", t.link ? `${frase}\n\nPR da homologação: ${t.link}` : frase);
+  await gravarAnexos(id, ev, autor, prontos);
+}
+
+/**
+ * Urgente: sobe agora, fora do lote. Um agente monta o PR para a `dev` só com esta mudança e o Rafael faz o merge.
+ * Também tira da próxima atualização uma tarefa que estava esperando por ela.
+ */
+export async function mandarParaProducao(id: number, autor: string, obs?: unknown, arquivos: ArquivoEnviado[] = []) {
+  const t = await tarefaComAgentes(id);
+  conferirProntaParaProducao(t, ["em_homologacao", "pronto_validar", "na_atualizacao"]);
+  const prontos = await prepararAnexos(arquivos);
+  await soltarDaAtualizacao(t);
   // Concluída antes da hora (só estava na hmg) volta a "Em validação" até o PR de produção entrar.
   await mudarEtapa(t, "para_producao", { agente: null });
   // O link do PR da hmg fica no histórico: o campo link passa a ser o do PR de produção.
-  const frase = texto(obs, 5000) ?? "Testado na homologação. Mandar para produção";
-  const ev = await registrarEvento(id, autor, "producao", t.link ? `${frase}\n\nPR da homologação: ${t.link}` : frase);
+  const frase = texto(obs, 5000) ?? "Testado na homologação. Urgente: mandar para produção agora";
+  const linkHmg = t.etapa_agente === "na_atualizacao" ? null : t.link;
+  const ev = await registrarEvento(id, autor, "producao", linkHmg ? `${frase}\n\nPR da homologação: ${linkHmg}` : frase);
   await gravarAnexos(id, ev, autor, prontos);
 }
 
@@ -663,6 +697,336 @@ export async function confirmarProducao(id: number, autor: string, obs?: unknown
   await atualizarTarefa(id, { status: "concluida" });
   const ev = await registrarEvento(id, autor, "publicado", texto(obs, 5000) ?? "Conferido em produção. Tudo certo");
   await gravarAnexos(id, ev, autor, prontos);
+}
+
+// ---------- atualização em lote ----------
+// 06/12 (Rafael): em vez de um PR de produção por tarefa, as aprovadas na homologação sobem juntas
+// (terça e sexta, 22h; ver AGENDA_ATUALIZACAO). Cada subida republica o app, então menos subidas = menos quedas.
+// O painel decide o que fazer e quando; o orquestrador pergunta a cada volta (GET /api/agentes/atualizacao),
+// executa no GitHub e devolve o resultado (PATCH /api/agentes/atualizacoes/:id).
+
+export type StatusAtualizacao =
+  | "montar"
+  | "montando"
+  | "pronta"
+  | "aprovada"
+  | "publicada"
+  | "travada"
+  | "cancelada"
+  | "desfazer"
+  | "desfeita";
+
+export type Atualizacao = {
+  id: number;
+  status: StatusAtualizacao;
+  link: string | null;
+  link_desfazer: string | null;
+  resumo: string | null;
+  tecnico: string | null;
+  erro: string | null;
+  janela: string | null;
+  aprovada_por: string | null;
+  aprovada_em: string | null;
+  publicada_em: string | null;
+  criada_em: string;
+  atualizada_em: string;
+};
+
+export type TarefaDaAtualizacao = { id: number; titulo: string; etapa_agente: EtapaAgente | null; link: string | null; status: StatusTarefa };
+
+const ABERTAS: StatusAtualizacao[] = ["montar", "montando", "pronta", "aprovada", "travada"];
+// Um agente montando há mais tempo que isso morreu no meio (VPS reiniciou): monta de novo.
+const MONTAGEM_MAX_MIN = 180;
+// Dá para desfazer uma atualização publicada nestes dias.
+const DESFAZER_DIAS = 14;
+
+const camposAtualizacao = () => db()`id, status, link, link_desfazer, resumo, tecnico, erro, janela::text, aprovada_por,
+  aprovada_em::text, publicada_em::text, criada_em::text, atualizada_em::text`;
+
+async function buscarAtualizacao(id: number) {
+  const [a] = await db()<Atualizacao[]>`SELECT ${camposAtualizacao()} FROM atualizacoes WHERE id = ${id}`;
+  if (!a) throw new ErroValidacao("Atualização não encontrada");
+  return a;
+}
+
+async function atualizacaoAberta() {
+  const sql = db();
+  const [a] = await sql<Atualizacao[]>`SELECT ${camposAtualizacao()} FROM atualizacoes WHERE status IN ${sql(ABERTAS)}`;
+  return a ?? null;
+}
+
+async function mudarAtualizacao(id: number, v: Partial<Record<keyof Atualizacao, unknown>>) {
+  const sql = db();
+  await sql`UPDATE atualizacoes SET ${sql({ ...v, atualizada_em: sql`now()` } as Record<string, unknown>)} WHERE id = ${id}`;
+}
+
+async function tarefasDaAtualizacao(id: number) {
+  return db()<TarefaDaAtualizacao[]>`
+    SELECT id, titulo, etapa_agente, link, status FROM tarefas WHERE atualizacao_id = ${id} ORDER BY id`;
+}
+
+/** Tarefas aprovadas que ainda não entraram em nenhum pacote. */
+async function tarefasEsperando() {
+  return db()<TarefaDaAtualizacao[]>`
+    SELECT id, titulo, etapa_agente, link, status FROM tarefas
+    WHERE etapa_agente = 'na_atualizacao' AND atualizacao_id IS NULL ORDER BY id`;
+}
+
+/**
+ * Tira a tarefa do pacote em que ela estava. Se o PR do pacote já existia, ele precisa ser montado de novo
+ * sem ela (e a aprovação do Rafael cai, porque o conteúdo mudou). Pacote que fica vazio é cancelado.
+ */
+async function soltarDaAtualizacao(t: Tarefa) {
+  if (!t.atualizacao_id) return;
+  const a = await buscarAtualizacao(t.atualizacao_id);
+  if (a.status === "montando") throw new ErroValidacao("Um agente está montando a atualização agora. Espere ele terminar e tente de novo");
+  await db()`UPDATE tarefas SET atualizacao_id = NULL WHERE id = ${t.id}`;
+  if (!ABERTAS.includes(a.status)) return;
+  const restantes = await tarefasDaAtualizacao(a.id);
+  if (!restantes.length) {
+    await mudarAtualizacao(a.id, { status: "cancelada" });
+  } else if (a.status !== "montar") {
+    await mudarAtualizacao(a.id, { status: "montar", janela: null, aprovada_por: null, aprovada_em: null, erro: null });
+  }
+}
+
+/** Junta as tarefas que esperam num pacote (o aberto ou um novo), para um agente montar. Devolve o id ou null. */
+async function juntarNoPacote(): Promise<number | null> {
+  const esperando = await tarefasEsperando();
+  if (!esperando.length) return null;
+  let a = await atualizacaoAberta();
+  // Já aprovada (ou um agente montando agora): as novas esperam a próxima, para não mexer no que o Rafael aprovou.
+  if (a && (a.status === "aprovada" || a.status === "montando")) return null;
+  const sql = db();
+  if (!a) {
+    const [nova] = await sql<{ id: number }[]>`INSERT INTO atualizacoes (status) VALUES ('montar') RETURNING id`;
+    a = await buscarAtualizacao(nova.id);
+  } else if (a.status !== "montar") {
+    await mudarAtualizacao(a.id, { status: "montar", janela: null, aprovada_por: null, aprovada_em: null, erro: null });
+  }
+  await sql`UPDATE tarefas SET atualizacao_id = ${a.id} WHERE id IN ${sql(esperando.map((t) => t.id))}`;
+  return a.id;
+}
+
+export type AcaoAtualizacao =
+  | { acao: null }
+  | { acao: "montar"; atualizacao: Atualizacao; tarefas: TarefaFila[] }
+  | { acao: "publicar" | "desfazer"; atualizacao: Atualizacao; tarefas: TarefaDaAtualizacao[] };
+
+/**
+ * O que o orquestrador deve fazer agora com a atualização em lote (uma coisa por volta):
+ * desfazer (o Rafael pediu) > publicar (aprovada e chegou o horário) > montar o PR do pacote.
+ * No dia e na hora de montar, junta sozinho as tarefas aprovadas que estão esperando.
+ */
+export async function acaoDaAtualizacao(agora = new Date(), agenda: AgendaAtualizacao = AGENDA_ATUALIZACAO): Promise<AcaoAtualizacao> {
+  const sql = db();
+  const [desfazer] = await sql<Atualizacao[]>`
+    SELECT ${camposAtualizacao()} FROM atualizacoes WHERE status = 'desfazer' ORDER BY id LIMIT 1`;
+  if (desfazer) return { acao: "desfazer", atualizacao: desfazer, tarefas: await tarefasDaAtualizacao(desfazer.id) };
+  let a = await atualizacaoAberta();
+  if (a?.status === "aprovada" && a.janela && new Date(a.janela).getTime() <= agora.getTime()) {
+    return { acao: "publicar", atualizacao: a, tarefas: await tarefasDaAtualizacao(a.id) };
+  }
+  if (horaDeMontar(agora, agenda) && (await juntarNoPacote())) a = await atualizacaoAberta();
+  // Pelo relógio real (não pelo `agora`, que nos testes é simulado): montando há horas = o agente morreu no meio.
+  const parada = a?.status === "montando" && Date.now() - new Date(a.atualizada_em).getTime() > MONTAGEM_MAX_MIN * 60_000;
+  if (a && (a.status === "montar" || parada)) {
+    const ts = await tarefasDaAtualizacao(a.id);
+    const tarefas = await Promise.all(
+      ts.map(async (x) => ({ ...(await tarefaComAgentes(x.id)), eventos: await listarEventos(x.id), anexos: [] as AnexoInfo[] })),
+    );
+    return { acao: "montar", atualizacao: a, tarefas };
+  }
+  return { acao: null };
+}
+
+export type ResultadoAtualizacao = {
+  status?: unknown;
+  link?: unknown;
+  resumo?: unknown;
+  tecnico?: unknown;
+  erro?: unknown;
+  fora?: unknown;
+};
+
+// Que resultado o orquestrador pode gravar a partir de cada status.
+const PASSOS_DO_ORQUESTRADOR: Record<string, StatusAtualizacao[]> = {
+  montando: ["montar", "montando"],
+  pronta: ["montando"],
+  travada: ["montando", "aprovada"],
+  publicada: ["aprovada"],
+  desfeita: ["desfazer"],
+  // Não deu para desfazer: volta a publicada, com o motivo em erro.
+  falhou_desfazer: ["desfazer"],
+};
+
+/** O orquestrador devolve o resultado do que fez (montar, publicar ou desfazer). */
+export async function resultadoDaAtualizacao(id: number, d: ResultadoAtualizacao) {
+  const a = await buscarAtualizacao(id);
+  const novo = String(d.status ?? "");
+  const de = PASSOS_DO_ORQUESTRADOR[novo];
+  if (!de) throw new ErroValidacao("Status da atualização inválido");
+  if (!de.includes(a.status)) throw new ErroValidacao(`A atualização está "${a.status}" e não pode ir para "${novo}"`);
+  const tarefas = await tarefasDaAtualizacao(id);
+  const sql = db();
+
+  if (novo === "montando") {
+    await mudarAtualizacao(id, { status: "montando", erro: null });
+    return;
+  }
+
+  if (novo === "pronta") {
+    const prLink = link(d.link);
+    // Tarefas que não couberam (dependem de outra mudança, conflito, teste quebrado) voltam para o Rafael.
+    const fora = Array.isArray(d.fora) ? d.fora : [];
+    const idsFora = new Set<number>(fora.map((f) => Number((f as { id?: unknown })?.id)));
+    for (const tid of idsFora) {
+      if (!tarefas.some((t) => t.id === tid)) throw new ErroValidacao(`A tarefa ${tid} não está nesta atualização`);
+    }
+    // Sem PR só quando nenhuma tarefa coube (o pacote é cancelado).
+    if (tarefas.some((t) => !idsFora.has(t.id)) && (!prLink || !PR_GITHUB.test(prLink))) {
+      throw new ErroValidacao("Informe o link do PR da atualização");
+    }
+    for (const f of fora) {
+      const tid = Number((f as { id?: unknown })?.id);
+      const t = await tarefaComAgentes(tid);
+      await sql`UPDATE tarefas SET atualizacao_id = NULL WHERE id = ${tid}`;
+      await mudarEtapa(t, "em_homologacao");
+      const motivo = texto((f as { motivo?: unknown }).motivo, 5000) ?? "Não deu para juntar com as outras.";
+      await registrarEvento(tid, "orquestrador", "registro",
+        `Esta tarefa ficou fora da atualização.\n\n${motivo}\n\nEla continua na homologação. Quando resolver, use **Aprovado** de novo, ou **Urgente: enviar agora**.`);
+    }
+    const dentro = tarefas.filter((t) => !idsFora.has(t.id));
+    if (!dentro.length) {
+      await mudarAtualizacao(id, { status: "cancelada", link: prLink, resumo: texto(d.resumo, 20000), tecnico: texto(d.tecnico, 20000) });
+      return;
+    }
+    await mudarAtualizacao(id, { status: "pronta", link: prLink, resumo: texto(d.resumo, 20000), tecnico: texto(d.tecnico, 20000), erro: null });
+    for (const t of dentro) {
+      await registrarEvento(t.id, "orquestrador", "registro",
+        `Entrou no pacote da próxima atualização (${prLink}). Aprove o pacote na tela Time para ele subir no horário.`);
+    }
+    return;
+  }
+
+  if (novo === "travada") {
+    const erro = texto(d.erro, 5000);
+    if (!erro) throw new ErroValidacao("Explique por que a atualização parou");
+    await mudarAtualizacao(id, { status: "travada", erro, tecnico: texto(d.tecnico, 20000) ?? a.tecnico });
+    return;
+  }
+
+  if (novo === "publicada") {
+    await mudarAtualizacao(id, { status: "publicada", publicada_em: sql`now()`, erro: null });
+    for (const x of tarefas) {
+      const t = await tarefaComAgentes(x.id);
+      if (t.etapa_agente !== "na_atualizacao") continue;
+      await mudarEtapa(t, "conferir_producao");
+      await registrarEvento(t.id, "orquestrador", "registro",
+        `A atualização subiu para produção (${a.link}). A publicação leva alguns minutos.\n\nConfira no ady de verdade. Se estiver tudo certo, confirme aqui ou na lista da tela Time. Se algo deu errado, peça ajuste.`);
+    }
+    return;
+  }
+
+  if (novo === "desfeita") {
+    const prLink = link(d.link);
+    if (!prLink) throw new ErroValidacao("Informe o link do PR que desfez a atualização");
+    await mudarAtualizacao(id, { status: "desfeita", link_desfazer: prLink, erro: null });
+    for (const x of tarefas) {
+      const t = await tarefaComAgentes(x.id);
+      // Tarefa que já saiu do fluxo por outro caminho (ex.: tirada dos agentes) fica como está.
+      if (t.etapa_agente && t.etapa_agente !== "conferir_producao") continue;
+      if (!t.etapa_agente && t.status !== "concluida") continue;
+      await sql`UPDATE tarefas SET atualizacao_id = NULL WHERE id = ${t.id}`;
+      await mudarEtapa(t, "em_homologacao");
+      await registrarEvento(t.id, "orquestrador", "registro",
+        `A atualização foi desfeita (${prLink}): esta mudança saiu da produção e continua só na homologação.\n\nPeça ajuste, ou aprove de novo quando estiver certo.`);
+    }
+    return;
+  }
+
+  // falhou_desfazer
+  await mudarAtualizacao(id, { status: "publicada", erro: texto(d.erro, 5000) ?? "Não consegui desfazer a atualização" });
+}
+
+// ----- ações do Rafael -----
+
+/** Monta o pacote agora, sem esperar o dia (sobe no próximo horário depois da aprovação). Também tenta de novo um pacote que parou. */
+export async function montarAtualizacaoAgora() {
+  const a = await atualizacaoAberta();
+  if (a?.status === "travada" && !(await tarefasEsperando()).length) {
+    await mudarAtualizacao(a.id, { status: "montar", janela: null, aprovada_por: null, aprovada_em: null, erro: null });
+    return;
+  }
+  if (!(await juntarNoPacote())) {
+    if (a?.status === "aprovada") throw new ErroValidacao("A atualização já está aprovada. As novas tarefas vão na próxima");
+    if (a?.status === "montando") throw new ErroValidacao("Um agente já está montando a atualização");
+    if (a?.status === "montar") return;
+    throw new ErroValidacao("Nenhuma tarefa aprovada esperando a atualização");
+  }
+}
+
+/** Rafael aprova o pacote: o orquestrador faz o merge no próximo horário (terça ou sexta, 22h), se os testes passarem. */
+export async function aprovarAtualizacao(id: number, autor: string, agora = new Date(), agenda: AgendaAtualizacao = AGENDA_ATUALIZACAO) {
+  const a = await buscarAtualizacao(id);
+  if (a.status !== "pronta") throw new ErroValidacao("A atualização não está esperando aprovação");
+  await mudarAtualizacao(id, { status: "aprovada", aprovada_por: texto(autor, 60), aprovada_em: db()`now()`, janela: proximaJanela(agora, agenda) });
+}
+
+/** Rafael desiste da aprovação antes do horário: o pacote volta a esperar. */
+export async function cancelarAprovacaoAtualizacao(id: number) {
+  const a = await buscarAtualizacao(id);
+  if (a.status !== "aprovada") throw new ErroValidacao("A atualização não está aprovada");
+  await mudarAtualizacao(id, { status: "pronta", janela: null, aprovada_por: null, aprovada_em: null });
+}
+
+/** Tira uma tarefa da próxima atualização: ela volta para a homologação. Se o pacote já estava montado, ele é montado de novo sem ela. */
+export async function tirarDaAtualizacao(id: number, autor: string) {
+  const t = await tarefaComAgentes(id);
+  if (t.etapa_agente !== "na_atualizacao") throw new ErroValidacao("A tarefa não está esperando a atualização");
+  await soltarDaAtualizacao(t);
+  await mudarEtapa(t, "em_homologacao");
+  await registrarEvento(id, autor, "registro", "Tirada da próxima atualização. Voltou para a homologação.");
+}
+
+/** Rafael pede para desfazer uma atualização publicada: o orquestrador abre e faz o merge do PR que volta a produção ao estado anterior. */
+export async function desfazerAtualizacao(id: number) {
+  const a = await buscarAtualizacao(id);
+  if (a.status !== "publicada") throw new ErroValidacao("Só dá para desfazer uma atualização publicada");
+  if (!a.publicada_em || Date.now() - new Date(a.publicada_em).getTime() > DESFAZER_DIAS * 86400_000) {
+    throw new ErroValidacao(`Só dá para desfazer pelo painel nos primeiros ${DESFAZER_DIAS} dias`);
+  }
+  await mudarAtualizacao(id, { status: "desfazer", erro: null });
+}
+
+/** Confere em produção várias tarefas de uma vez (lista da tela Time). */
+export async function confirmarVariasProducao(ids: number[], autor: string) {
+  if (!ids.length) throw new ErroValidacao("Marque as tarefas que você conferiu");
+  for (const id of ids) await confirmarProducao(id, autor);
+}
+
+export type PainelAtualizacao = {
+  aberta: (Atualizacao & { tarefas: TarefaDaAtualizacao[] }) | null;
+  esperando: TarefaDaAtualizacao[];
+  recentes: (Atualizacao & { tarefas: TarefaDaAtualizacao[] })[];
+  proxima: string;
+};
+
+/** Para a tela Time: o pacote aberto, as tarefas esperando o próximo e as últimas publicadas. */
+export async function painelDaAtualizacao(agora = new Date()): Promise<PainelAtualizacao> {
+  const sql = db();
+  const aberta = await atualizacaoAberta();
+  const recentes = await sql<Atualizacao[]>`
+    SELECT ${camposAtualizacao()} FROM atualizacoes
+    WHERE status IN ('publicada', 'desfazer', 'desfeita') AND COALESCE(publicada_em, atualizada_em) >= now() - make_interval(days => ${DESFAZER_DIAS})
+    ORDER BY id DESC LIMIT 3`;
+  const comTarefas = async (a: Atualizacao) => ({ ...a, tarefas: await tarefasDaAtualizacao(a.id) });
+  return {
+    aberta: aberta ? await comTarefas(aberta) : null,
+    esperando: await tarefasEsperando(),
+    recentes: await Promise.all(recentes.map(comTarefas)),
+    proxima: (aberta?.janela ? new Date(aberta.janela) : proximaJanela(agora)).toISOString(),
+  };
 }
 
 /** PRs que o orquestrador acompanha: tarefas esperando o merge do Rafael na hmg ou na dev. */

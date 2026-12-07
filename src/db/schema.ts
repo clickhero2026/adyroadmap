@@ -89,7 +89,27 @@ export const tarefas = pgTable("tarefas", {
   etapaAgente: text("etapa_agente"),
   // Agente que está com a tarefa agora (ex.: backend).
   agente: text("agente"),
+  // Atualização (pacote de produção) em que a tarefa entrou. Nulo = esperando a próxima ou fora dela.
+  atualizacaoId: integer("atualizacao_id").references(() => atualizacoes.id, { onDelete: "set null" }),
   criadaEm: timestamp("criada_em", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Atualização em lote: as tarefas aprovadas na homologação sobem juntas para produção (terça e sexta, 22h).
+// status: montar | montando | pronta | aprovada | publicada | travada | cancelada | desfazer | desfeita.
+export const atualizacoes = pgTable("atualizacoes", {
+  id: serial("id").primaryKey(),
+  status: text("status").notNull().default("montar"),
+  link: text("link"), // PR do pacote para a dev
+  linkDesfazer: text("link_desfazer"), // PR que desfaz o pacote
+  resumo: text("resumo"), // o que entra, em linguagem simples (escrito pelo agente)
+  tecnico: text("tecnico"),
+  erro: text("erro"), // por que parou (travada) ou por que não deu para desfazer
+  janela: timestamp("janela", { withTimezone: true }), // quando o merge acontece (depois da aprovação)
+  aprovadaPor: text("aprovada_por"),
+  aprovadaEm: timestamp("aprovada_em", { withTimezone: true }),
+  publicadaEm: timestamp("publicada_em", { withTimezone: true }),
+  criadaEm: timestamp("criada_em", { withTimezone: true }).notNull().defaultNow(),
+  atualizadaEm: timestamp("atualizada_em", { withTimezone: true }).notNull().defaultNow(),
 });
 
 // ---------- Time de agentes ----------

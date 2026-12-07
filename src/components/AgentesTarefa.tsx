@@ -15,6 +15,8 @@ import {
   diaBR,
   hojeSP,
   horaBR,
+  janelaBR,
+  proximaJanela,
   tamanhoLegivel,
 } from "@/lib/rotulos";
 import {
@@ -23,6 +25,8 @@ import {
   acaoEnviarAgentes,
   acaoExcluirAnexo,
   acaoMandarProducao,
+  acaoMandarAtualizacao,
+  acaoTirarDaAtualizacao,
   acaoConfirmarProducao,
   acaoPedirAjuste,
   acaoTirarAgentes,
@@ -41,7 +45,7 @@ const MARCO: Record<string, { frase: string; icone: string; cor: string; padrao:
   envio: { frase: "enviou a tarefa para os agentes", icone: "📤", cor: "ok", padrao: "Enviada para os agentes" },
   aprovacao: { frase: "aprovou a spec", icone: "✅", cor: "done", padrao: "Spec aprovada" },
   retirada: { frase: "tirou a tarefa dos agentes", icone: "↩️", cor: "mute", padrao: "Tirada dos agentes" },
-  producao: { frase: "testou na homologação e mandou para produção", icone: "🚀", cor: "ok", padrao: "Testado na homologação. Mandar para produção" },
+  producao: { frase: "testou na homologação e aprovou para produção", icone: "🚀", cor: "ok", padrao: "Testado na homologação. Vai na próxima atualização" },
   publicado: { frase: "conferiu em produção e concluiu", icone: "✅", cor: "done", padrao: "Conferido em produção. Tudo certo" },
 };
 
@@ -113,10 +117,13 @@ export function ListaAnexos({ anexos, remover }: { anexos: AnexoInfo[]; remover?
 /** Trilha com as etapas do fluxo; a atual em destaque e as que dependem do Rafael marcadas. */
 function Trilha({ t, specAprovada }: { t: Tarefa; specAprovada: boolean }) {
   const atual = colunaDoFluxo(t, specAprovada);
-  const idx = FLUXO_AGENTES.findIndex((c) => c.chave === atual);
+  // Cada tarefa segue um caminho para produção: o lote (Próxima atualização) ou o urgente (PR só dela).
+  const urgente = atual === "preparar" || atual === "publicar";
+  const passos = FLUXO_AGENTES.filter((c) => (urgente ? c.chave !== "atualizacao" : c.chave !== "preparar" && c.chave !== "publicar"));
+  const idx = passos.findIndex((c) => c.chave === atual);
   return (
     <ol className="trilha" aria-label="Etapas do time de agentes">
-      {FLUXO_AGENTES.map((c, i) => {
+      {passos.map((c, i) => {
         const estado = atual === "producao" || i < idx ? "feita" : i === idx ? "atual" : "depois";
         return (
           <li key={c.chave} className={`passo ${estado}${c.humano ? " humano" : ""}`} aria-current={estado === "atual" ? "step" : undefined}>
@@ -132,11 +139,11 @@ function Trilha({ t, specAprovada }: { t: Tarefa; specAprovada: boolean }) {
 const CHAMADA: Record<string, string> = {
   aguardando_ok: "A spec está pronta. Leia o histórico e, no final, aprove ou peça ajuste.",
   pronto_validar:
-    "O PR para a homologação está pronto. Faça o merge do PR para a mudança subir na homologação e teste lá. Se estiver certo, use Aprovado, enviar para produção.",
+    "O PR para a homologação está pronto. Faça o merge do PR para a mudança subir na homologação e teste lá. Se estiver certo, use Aprovado.",
   em_homologacao:
-    "A mudança já está na homologação. Teste lá. Se estiver certo, use Aprovado, enviar para produção: um agente abre o PR para produção só com esta mudança.",
+    "A mudança já está na homologação. Teste lá. Se estiver certo, use Aprovado: ela sobe para produção junto com as outras na próxima atualização (terça ou sexta, 22h).",
   pronto_producao:
-    "O PR para produção está pronto, só com esta mudança. Abra e faça o merge. Depois do merge, a tarefa pede para você conferir em produção.",
+    "Urgente: o PR para produção está pronto, só com esta mudança. Abra e faça o merge. Depois do merge, a tarefa pede para você conferir em produção.",
   conferir_producao:
     "A mudança já está em produção. Confira no ady de verdade. Se estiver tudo certo, use Confirmar e concluir. Se algo deu errado, peça ajuste.",
   bloqueado: "Os agentes precisam de você. A pergunta está no fim do histórico; responda logo abaixo dela.",
@@ -180,9 +187,14 @@ function Decisao({ t, voltar }: { t: Tarefa; voltar: string }) {
           </button>
         )}
         {(t.etapa_agente === "em_homologacao" || t.etapa_agente === "pronto_validar") && (
-          <button className="primario" type="submit" formAction={acaoMandarProducao}>
-            ✅ Aprovado, enviar para produção
-          </button>
+          <>
+            <button className="primario" type="submit" formAction={acaoMandarAtualizacao}>
+              ✅ Aprovado, vai na próxima atualização
+            </button>
+            <button type="submit" formAction={acaoMandarProducao} title="Sobe agora, fora do lote. Use só para correção que não pode esperar.">
+              🚨 Urgente: enviar agora
+            </button>
+          </>
         )}
         <button className={["aguardando_ok", "em_homologacao", "pronto_validar", "pronto_producao", "conferir_producao"].includes(t.etapa_agente!) ? "" : "primario"} type="submit" formAction={acaoPedirAjuste}>
           {bloqueado ? "Responder" : "Pedir ajuste"}
@@ -191,6 +203,11 @@ function Decisao({ t, voltar }: { t: Tarefa; voltar: string }) {
       {t.etapa_agente === "pronto_validar" && (
         <p className="small muted">
           Use Aprovado só depois do merge na homologação e do seu teste. Se o PR ainda não tiver entrado na homologação, o agente avisa e não abre nada.
+        </p>
+      )}
+      {(t.etapa_agente === "em_homologacao" || t.etapa_agente === "pronto_validar") && (
+        <p className="small muted">
+          Cada subida para produção reinicia o app por alguns instantes. Por isso as tarefas aprovadas sobem juntas, à noite. Use Urgente só para correção que não pode esperar.
         </p>
       )}
     </form>
@@ -360,15 +377,36 @@ export function AgentesTarefa({
         )}
 
         {podeIrParaProducao && (
-          <form action={acaoMandarProducao} className="form-limpo">
+          <form className="form-limpo">
             <Ocultos id={t.id} voltar={voltar} />
             <p className="small muted">
               Esta tarefa tem um PR, mas o painel não tem confirmação de que ela chegou à produção. Se a mudança já está na
-              homologação e você testou, um agente abre o PR para produção só com ela. Você só aprova esse PR.
+              homologação e você testou, ela pode subir na próxima atualização, junto com as outras.
             </p>
             <div className="acoes">
-              <button className="primario" type="submit">
-                ✅ Aprovado, enviar para produção
+              <button className="primario" type="submit" formAction={acaoMandarAtualizacao}>
+                ✅ Aprovado, vai na próxima atualização
+              </button>
+              <button type="submit" formAction={acaoMandarProducao}>
+                🚨 Urgente: enviar agora
+              </button>
+            </div>
+          </form>
+        )}
+
+        {t.etapa_agente === "na_atualizacao" && (
+          <form className="form-limpo">
+            <Ocultos id={t.id} voltar={voltar} />
+            <p>
+              🗓️ Aprovada. Sobe para produção junto com as outras na próxima atualização (
+              {janelaBR(proximaJanela())}, depois que você aprovar o pacote na tela <a href="/app/time">Time</a>).
+            </p>
+            <div className="acoes">
+              <button type="submit" formAction={acaoTirarDaAtualizacao}>
+                Tirar da próxima atualização
+              </button>
+              <button type="submit" formAction={acaoMandarProducao}>
+                🚨 Urgente: enviar agora
               </button>
             </div>
           </form>
