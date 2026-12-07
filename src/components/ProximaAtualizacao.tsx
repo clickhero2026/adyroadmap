@@ -2,7 +2,7 @@
 // a conferência em lista depois da publicação e o botão para desfazer.
 import Link from "next/link";
 import type { PainelAtualizacao, TarefaDaAtualizacao, TarefaDoTime } from "@/lib/dados";
-import { AGENDA_ATUALIZACAO, STATUS_ATUALIZACAO, dataHoraBR, janelaBR } from "@/lib/rotulos";
+import { STATUS_ATUALIZACAO, dataHoraBR, janelaBR } from "@/lib/rotulos";
 import { TextoFormatado } from "@/components/TextoFormatado";
 import {
   acaoAprovarAtualizacao,
@@ -36,19 +36,23 @@ function Oculto({ id }: { id: number }) {
 export function ProximaAtualizacao({ p, conferir }: { p: PainelAtualizacao; conferir: TarefaDoTime[] }) {
   const a = p.aberta;
   const s = a ? STATUS_ATUALIZACAO[a.status] : null;
-  const dias = AGENDA_ATUALIZACAO.dias.map((d) => ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"][d]).join(" e ");
+  const vazio = !a && !p.esperando.length && !conferir.length && !p.recentes.length;
+  if (vazio) {
+    return (
+      <section className="form atualizacao atu-linha">
+        <p>
+          <b>🗓️ Próxima atualização do app:</b> Nenhuma tarefa esperando. A próxima janela é {janelaBR(p.proxima)}.
+        </p>
+      </section>
+    );
+  }
   return (
     <section className={`form atualizacao${a?.status === "pronta" || a?.status === "travada" ? " sua-vez" : ""}`}>
-      <div className="cabecalho-bloco">
-        <h2>🗓️ Próxima atualização do app</h2>
+      <p className="atu-titulo">
+        <b>🗓️ Próxima atualização do app</b>
         {s && <span className={`badge forte ${s.cor}`}>{s.nome}</span>}
-      </div>
-      <p className="small muted">
-        As tarefas aprovadas na homologação sobem juntas para produção, {dias} às {AGENDA_ATUALIZACAO.horaPublicar}h, para o app reiniciar
-        menos vezes. Ao meio-dia um agente junta tudo num pacote só; você aprova o pacote e ele sobe no horário, se os testes passarem.
+        {!a && !p.esperando.length && <span>Nenhuma tarefa esperando. A próxima janela é {janelaBR(p.proxima)}.</span>}
       </p>
-
-      {!a && !p.esperando.length && <p>Nenhuma tarefa esperando. A próxima janela é {janelaBR(p.proxima)}.</p>}
 
       {a && (
         <div className="atu-pacote">
@@ -116,7 +120,6 @@ export function ProximaAtualizacao({ p, conferir }: { p: PainelAtualizacao; conf
               <button type="submit" formAction={acaoMontarAtualizacao}>
                 Montar o pacote agora
               </button>
-              <span className="small muted">Monta já; só sobe no horário, depois da sua aprovação.</span>
             </form>
           )}
         </div>
