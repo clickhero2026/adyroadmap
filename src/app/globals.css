@@ -521,6 +521,9 @@ pre.whats { white-space: pre-wrap; font-family: var(--font-body, inherit); font-
 
 /* Próxima atualização (lote para produção) na tela Time */
 .atualizacao.sua-vez { border: 2px solid var(--warn); }
+.atu-linha { padding: 10px 16px; }
+.atu-linha p, .atu-titulo { margin: 0; }
+.atu-titulo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .atu-pacote { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
 .atu-pacote p { margin: 0; }
 .atu-lista { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
