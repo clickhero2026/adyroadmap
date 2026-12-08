@@ -11,7 +11,7 @@ import { acaoPausarAgentes } from "../actions";
 // O orquestrador dá sinal de vida a cada volta (10 min). Sem sinal por 25 min, avisa.
 const LIMITE_MIN = 25;
 
-const ICONE_AGENTE: Record<string, string> = { orquestrador: "🧭", backend: "🛠️", frontend: "🎨", revisor: "🔍" };
+const ICONE_AGENTE: Record<string, string> = { orquestrador: "🧭", backend: "🛠️", frontend: "🎨", revisor: "🔍", testador: "🧪" };
 
 // O que o Rafael faz em cada etapa que espera por ele.
 const ACAO_CARTAO: Record<string, string> = {
@@ -35,6 +35,7 @@ function Cartao({ t, humano }: { t: TarefaDoTime; humano: boolean }) {
         <span className="kcard-meta">
           {t.etapa_agente === "ajuste" && <span className="badge warn">Ajuste pedido</span>}
           {t.etapa_agente === "aprovada" && <span className="badge ok">Spec aprovada</span>}
+          {t.etapa_agente === "testando_hmg" && <span className="badge ok">🧪 Agente testando</span>}
           {t.agente && (
             <span className="kcard-agente">
               {ICONE_AGENTE[t.agente] ?? "🤖"} {NOMES_AGENTES[t.agente] ?? t.agente}

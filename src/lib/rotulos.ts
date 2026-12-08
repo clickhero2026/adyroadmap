@@ -120,8 +120,9 @@ export const COR_SAUDE: Record<string, { nome: string; emoji: string; frase: str
  * Etapas de uma tarefa no time de agentes. `vez` diz quem precisa agir:
  * "agentes" (o orquestrador pega na próxima volta), "rafael" (espera alguém no painel)
  * ou "ninguem" (espera o horário da próxima atualização).
- * A lista de chaves precisa bater com a CHECK da migration 0018_atualizacoes.
- * Depois do PR para a hmg: pronto_validar (merge na hmg) → em_homologacao (Rafael testa) →
+ * A lista de chaves precisa bater com a CHECK da migration 0020_teste_automatico.
+ * Depois do PR para a hmg: pronto_validar (merge na hmg) → testando_hmg (um agente roda o roteiro na hmg,
+ * com prints; só quando o orquestrador tem o teste automático ligado) → em_homologacao (Rafael confere e aprova) →
  * na_atualizacao (espera a próxima atualização em lote; ver AGENDA_ATUALIZACAO) → conferir_producao
  * (Rafael confere no app de verdade e confirma) → concluída.
  * Urgente (fora do lote): em_homologacao → para_producao (agente monta o PR só com esta mudança) →
@@ -136,6 +137,7 @@ export const ETAPAS_AGENTE = {
   em_revisao: { nome: "Em revisão", vez: "agentes", cor: "ok" },
   ajuste: { nome: "Ajuste pedido", vez: "agentes", cor: "ok" },
   pronto_validar: { nome: "PR para a homologação", vez: "rafael", cor: "done" },
+  testando_hmg: { nome: "Teste automático na homologação", vez: "agentes", cor: "ok" },
   em_homologacao: { nome: "Na homologação: testar", vez: "rafael", cor: "warn" },
   na_atualizacao: { nome: "Na próxima atualização", vez: "ninguem", cor: "done" },
   para_producao: { nome: "Urgente: preparando a produção", vez: "agentes", cor: "ok" },
@@ -206,6 +208,7 @@ export const NOMES_AGENTES: Record<string, string> = {
   backend: "Backend",
   frontend: "Frontend",
   revisor: "Revisor/QA",
+  testador: "Testador",
 };
 
 export function dataHoraBR(d: string | Date | null | undefined) {
@@ -254,7 +257,8 @@ export const FLUXO_AGENTES = [
   { chave: "aprovar", nome: "Aprovar a spec", dica: "Sua vez: leia e aprove ou peça ajuste", humano: true },
   { chave: "codigo", nome: "Programando", dica: "Os agentes estão fazendo", humano: false },
   { chave: "revisao", nome: "Em revisão", dica: "O revisor confere e testa", humano: false },
-  { chave: "homologacao", nome: "Testar na homologação", dica: "Sua vez: merge na homologação, teste e aprove", humano: true },
+  { chave: "teste", nome: "Teste automático", dica: "Um agente testa na homologação e anexa os prints", humano: false },
+  { chave: "homologacao", nome: "Testar na homologação", dica: "Sua vez: merge na homologação, confira o teste (ou teste) e aprove", humano: true },
   { chave: "atualizacao", nome: "Próxima atualização", dica: "Sobem juntas na terça ou na sexta, às 22h", humano: false },
   { chave: "preparar", nome: "Urgente: preparando", dica: "Um agente monta o PR só com esta mudança", humano: false },
   { chave: "publicar", nome: "Urgente: aprovar", dica: "Sua vez: faça o merge do PR de produção", humano: true },
@@ -280,6 +284,8 @@ export function colunaDoFluxo(t: { etapa_agente: EtapaAgente | null; status: str
       return "codigo";
     case "em_revisao":
       return "revisao";
+    case "testando_hmg":
+      return "teste";
     case "pronto_validar":
     case "em_homologacao":
       return "homologacao";

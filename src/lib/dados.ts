@@ -511,6 +511,7 @@ const STATUS_DA_ETAPA: Partial<Record<EtapaAgente, StatusTarefa>> = {
   em_revisao: "fazendo",
   ajuste: "fazendo",
   pronto_validar: "em_validacao",
+  testando_hmg: "em_validacao",
   em_homologacao: "em_validacao",
   na_atualizacao: "em_validacao",
   para_producao: "em_validacao",
@@ -630,7 +631,7 @@ function conferirProntaParaProducao(t: Tarefa, aceitas: EtapaAgente[]) {
  */
 export async function mandarParaAtualizacao(id: number, autor: string, obs?: unknown, arquivos: ArquivoEnviado[] = []) {
   const t = await tarefaComAgentes(id);
-  conferirProntaParaProducao(t, ["em_homologacao", "pronto_validar"]);
+  conferirProntaParaProducao(t, ["em_homologacao", "pronto_validar", "testando_hmg"]);
   const prontos = await prepararAnexos(arquivos);
   await mudarEtapa(t, "na_atualizacao", { agente: null });
   const frase = texto(obs, 5000) ?? "Testado na homologação. Vai na próxima atualização";
@@ -644,7 +645,7 @@ export async function mandarParaAtualizacao(id: number, autor: string, obs?: unk
  */
 export async function mandarParaProducao(id: number, autor: string, obs?: unknown, arquivos: ArquivoEnviado[] = []) {
   const t = await tarefaComAgentes(id);
-  conferirProntaParaProducao(t, ["em_homologacao", "pronto_validar", "na_atualizacao"]);
+  conferirProntaParaProducao(t, ["em_homologacao", "pronto_validar", "testando_hmg", "na_atualizacao"]);
   const prontos = await prepararAnexos(arquivos);
   await soltarDaAtualizacao(t);
   // Concluída antes da hora (só estava na hmg) volta a "Em validação" até o PR de produção entrar.
@@ -656,11 +657,12 @@ export async function mandarParaProducao(id: number, autor: string, obs?: unknow
   await gravarAnexos(id, ev, autor, prontos);
 }
 
-export type SituacaoPr = { situacao?: unknown; base?: unknown; link?: unknown };
+export type SituacaoPr = { situacao?: unknown; base?: unknown; link?: unknown; testar?: unknown };
 
 /**
  * O orquestrador acompanha os PRs que esperam o merge do Rafael e avisa o que aconteceu:
- * - PR da hmg com merge → "Na homologação: testar";
+ * - PR da hmg com merge → "Na homologação: testar" ou, com `testar: true` (orquestrador com o teste automático
+ *   ligado), "Teste automático na homologação": um agente roda o roteiro na hmg antes de o Rafael conferir;
  * - PR da dev (produção) com merge → tarefa concluída e publicada;
  * - PR fechado sem merge → volta um passo, com o motivo no histórico.
  */
@@ -672,7 +674,11 @@ export async function situacaoDoPr(id: number, d: SituacaoPr) {
   const prLink = link(d.link) ?? t.link;
   if (t.etapa_agente === "pronto_validar") {
     if (base !== "hmg") throw new ErroValidacao("O PR desta etapa precisa ir para a hmg");
-    if (situacao === "mergeado") {
+    if (situacao === "mergeado" && d.testar === true) {
+      await mudarEtapa(t, "testando_hmg");
+      await registrarEvento(id, "orquestrador", "registro",
+        `A mudança entrou na homologação (${prLink}).\n\nUm agente vai testar lá sozinho, seguindo o roteiro, e anexar os prints aqui. Você não precisa fazer nada agora. Se quiser, já pode testar e aprovar sem esperar.`);
+    } else if (situacao === "mergeado") {
       await mudarEtapa(t, "em_homologacao");
       await registrarEvento(id, "orquestrador", "registro",
         `A mudança entrou na homologação (${prLink}).\n\nTeste lá. Se estiver certo, use **Aprovado, enviar para produção** no fim do histórico: um agente abre o PR para produção só com esta mudança. Se algo estiver errado, peça ajuste.`);
@@ -1054,10 +1060,22 @@ const ANTES_DA_APROVACAO = new Set<EtapaAgente>(["spec", "aguardando_ok", "bloqu
 
 export type DadosEtapaAgente = { etapa?: unknown; agente?: unknown; link?: unknown; texto?: unknown; autor?: unknown };
 
+// Depois do teste automático na hmg: passou (ou não deu para testar tudo) → o Rafael confere; falhou → ajuste.
+const ETAPAS_DEPOIS_DO_TESTE = new Set<EtapaAgente>(["em_homologacao", "ajuste"]);
+
 /** Orquestrador muda a etapa. Sem spec aprovada não passa de "Spec para aprovar". */
 export async function etapaPeloAgente(id: number, d: DadosEtapaAgente) {
   const t = await tarefaComAgentes(id);
   const etapa = String(d.etapa ?? "") as EtapaAgente;
+  if (t.etapa_agente === "testando_hmg") {
+    if (!ETAPAS_DEPOIS_DO_TESTE.has(etapa)) {
+      throw new ErroValidacao("Depois do teste na homologação a tarefa vai para em_homologacao (passou) ou ajuste (falhou)");
+    }
+    await mudarEtapa(t, etapa, { agente: d.agente !== undefined ? texto(d.agente, 40) : undefined });
+    const txt = texto(d.texto, 20000);
+    if (txt) await registrarEvento(id, d.autor ?? "testador", "registro", txt);
+    return;
+  }
   if (!ETAPAS_DO_AGENTE.has(etapa)) throw new ErroValidacao("Etapa inválida para o agente");
   if (!t.etapa_agente) throw new ErroValidacao("A tarefa não está com os agentes");
   if (ETAPAS_AGENTE[t.etapa_agente].vez !== "agentes") throw new ErroValidacao("A tarefa está esperando o Rafael");
