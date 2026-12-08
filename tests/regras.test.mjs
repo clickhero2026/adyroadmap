@@ -152,13 +152,47 @@ test("objetivo abaixo do ritmo fica em risco, nunca atrasado", async () => {
   assert.equal(r.status, "em_risco");
 });
 
-test("tarefa bloqueada deixa o objetivo em risco; tarefa atrasada deixa atrasado", async () => {
+test("tarefa bloqueada ou atrasada não muda o status do objetivo (regra de 08/12)", async () => {
   const o = await objetivo({ prazo: "2026-12-31" });
   await tarefa(o, { status: "bloqueada", prazo: "2026-12-20" });
-  assert.equal((await obj(o)).status, "em_risco");
-  const o2 = await objetivo({ prazo: "2026-12-31" });
-  await tarefa(o2, { status: "fazendo", prazo: "2026-11-01" });
-  assert.equal((await obj(o2)).status, "atrasado");
+  let r = await obj(o);
+  assert.equal(r.status, "em_dia");
+  assert.equal(r.tarefas_bloqueadas, 1);
+  // À frente do ritmo, com uma tarefa atrasada: continua em dia (caso do onboarding em 08/12).
+  const o2 = await objetivo({ inicio_previsto: "2026-11-14", prazo: "2026-12-04" });
+  await tarefa(o2, { peso: 3, status: "concluida" });
+  await tarefa(o2, { peso: 1, status: "fazendo", prazo: "2026-11-01" });
+  r = await obj(o2);
+  assert.equal(r.tarefas_atrasadas, 1);
+  assert.equal(r.status, "em_dia");
+});
+
+test("sem início previsto, o ritmo conta do dia em que o trabalho começou", async () => {
+  // começou 14/11, prazo 04/12: hoje (24/11) é 50% do caminho
+  const o = await objetivo({ prazo: "2026-12-04" });
+  await tarefa(o, { peso: 1, status: "fazendo", iniciada_em: "2026-11-14", prazo: "2026-12-04" });
+  const r = await obj(o);
+  assert.equal(r.pct_esperado, 50);
+  assert.equal(r.status, "em_risco");
+  // Prazo hoje: o calendário pede 100%.
+  const h = await objetivo({ prazo: HOJE });
+  await tarefa(h, { status: "fazendo", iniciada_em: "2026-11-20", prazo: HOJE });
+  assert.equal((await obj(h)).pct_esperado, 100);
+  assert.equal((await obj(h)).status, "em_risco");
+});
+
+test("falta planejar e tarefas com prazo depois do objetivo", async () => {
+  assert.equal((await obj(await objetivo({ prazo: "2026-12-31" }))).falta_planejar, true);
+  const semPrazo = await objetivo();
+  await tarefa(semPrazo);
+  assert.equal((await obj(semPrazo)).falta_planejar, true);
+  const o = await objetivo({ prazo: "2026-12-08" });
+  await tarefa(o, { prazo: "2026-12-31" });
+  await tarefa(o, { prazo: "2026-12-05" });
+  await tarefa(o, { prazo: "2026-12-31", status: "concluida" });
+  const r = await obj(o);
+  assert.equal(r.falta_planejar, false);
+  assert.equal(r.tarefas_depois_do_prazo, 1);
 });
 
 test("objetivo em dia dentro do ritmo", async () => {
@@ -237,9 +271,21 @@ test("saúde do roadmap: cor e totais", async () => {
   assert.equal(s.tarefas, 8);
   assert.equal(s.tarefas_concluidas, 4);
   assert.equal(s.pct, 50);
-  // 1 em risco de 5 (20%) -> amarelo
-  const r = await objetivo({ prazo: "2026-12-31", prioridade: "P2" });
-  await tarefa(r, { status: "bloqueada", prazo: "2026-12-20" });
+  // Sem tarefas: fica em "falta planejar", fora de em dia, e não muda a cor.
+  await objetivo({ prazo: "2026-12-31" });
+  [s] = await sql`SELECT * FROM v_saude`;
+  assert.equal(s.a_planejar, 1);
+  assert.equal(s.em_dia, 4);
+  assert.equal(s.cor, "verde");
+  // Tarefa bloqueada só soma no total de bloqueadas.
+  const b = await objetivo({ prazo: "2026-12-31" });
+  await tarefa(b, { status: "bloqueada", prazo: "2026-12-20" });
+  [s] = await sql`SELECT * FROM v_saude`;
+  assert.equal(s.tarefas_bloqueadas, 1);
+  assert.equal(s.cor, "verde");
+  // 1 objetivo em risco -> amarelo
+  const r = await objetivo({ inicio_previsto: "2026-11-14", prazo: "2026-12-04", prioridade: "P2" });
+  await tarefa(r, { status: "fazendo", prazo: "2026-12-04" });
   [s] = await sql`SELECT * FROM v_saude`;
   assert.equal(s.em_risco, 1);
   assert.equal(s.cor, "amarelo");

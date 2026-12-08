@@ -44,8 +44,9 @@ export function textoWhatsApp(r: Resumo, hoje: string, link?: string) {
   if (r.validacao.length) {
     partes.push(`🧪 *Em testes*\n${lista(r.validacao.map((t) => `${curto(t.titulo, 50)} _(${curto(t.objetivo_nome, 32)})_`))}`);
   }
-  if (r.atrasados.length) {
-    partes.push(`⚠️ *Atrasados:* ${r.atrasados.slice(0, 3).map((o) => curto(o.nome, 40)).join(", ")}${r.atrasados.length > 3 ? ` e mais ${r.atrasados.length - 3}` : ""}`);
+  if (r.atencao.length) {
+    const nomes = r.atencao.map((o) => `${curto(o.nome, 40)}${o.status === "atrasado" ? " (passou do prazo)" : ""}`);
+    partes.push(`⚠️ *Pede atenção:* ${nomes.slice(0, 3).join(", ")}${nomes.length > 3 ? ` e mais ${nomes.length - 3}` : ""}`);
   }
   if (link) partes.push(`🔗 ${link}`);
   return partes.join("\n\n");

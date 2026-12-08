@@ -43,6 +43,10 @@ export type Objetivo = {
   tarefas_bloqueadas: number;
   tarefas_abertas: number;
   tarefas_novas: number;
+  /** Sem prazo ou sem tarefas: não dá para medir o ritmo. */
+  falta_planejar: boolean;
+  /** Tarefas abertas com prazo depois do prazo do objetivo. */
+  tarefas_depois_do_prazo: number;
 };
 
 export type Tarefa = {
@@ -387,16 +391,18 @@ export async function excluirArea(id: number) {
 
 export type Saude = {
   objetivos: number;
+  /** Objetivos com prazo e tarefas (em dia + em risco + atrasados). */
+  medidos: number;
   em_dia: number;
   em_risco: number;
   atrasados: number;
   atrasados_p1: number;
+  a_planejar: number;
   tarefas: number;
   tarefas_concluidas: number;
   tarefas_atrasadas: number;
+  tarefas_bloqueadas: number;
   pct: number;
-  pct_esperado: number | null;
-  pct_real_com_prazo: number | null;
   cor: "verde" | "amarelo" | "vermelho";
 };
 
@@ -410,7 +416,7 @@ export type ItemResumo = { titulo: string; objetivo_nome: string; data?: string 
 /** Dados do resumo: o que está sendo feito, em testes e o que terminou desde `desde`. */
 export async function resumoRoadmap(desde: string) {
   const sql = db();
-  const [saude, fazendo, validacao, concluidas, entregues, atrasados] = await Promise.all([
+  const [saude, fazendo, validacao, concluidas, entregues, atencao] = await Promise.all([
     buscarSaude(),
     sql<{ objetivo_nome: string; pct: number; tarefas: number }[]>`
       SELECT o.nome AS objetivo_nome, o.pct, count(*)::integer AS tarefas
@@ -432,9 +438,13 @@ export async function resumoRoadmap(desde: string) {
       SELECT nome, entregue_em FROM v_objetivos
       WHERE status = 'entregue' AND entregue_em > ${desde}::date
       ORDER BY entregue_em DESC`,
-    sql<{ nome: string }[]>`SELECT nome FROM v_objetivos WHERE status = 'atrasado' ORDER BY prioridade, nome`,
+    // Pede atenção: passou do prazo, ou está abaixo do ritmo (e dá para medir).
+    sql<{ nome: string; status: string }[]>`
+      SELECT nome, status FROM v_objetivos
+      WHERE status = 'atrasado' OR (status = 'em_risco' AND NOT falta_planejar)
+      ORDER BY status = 'atrasado' DESC, prioridade, nome`,
   ]);
-  return { desde, saude, fazendo, validacao, concluidas, entregues, atrasados };
+  return { desde, saude, fazendo, validacao, concluidas, entregues, atencao };
 }
 export type Resumo = Awaited<ReturnType<typeof resumoRoadmap>>;
 
