@@ -519,15 +519,21 @@ pre.whats { white-space: pre-wrap; font-family: var(--font-body, inherit); font-
 .kcard.travada .kcard-acao { color: #9b2c2c; background: #fde3e1; }
 .kcard-tempo { font-size: 11.5px; color: var(--muted); }
 
-/* Próxima atualização (lote para produção) na tela Time */
+/* Próxima atualização (lote para produção) na tela Time: uma linha por parte, listas recolhidas */
 .atualizacao.sua-vez { border: 2px solid var(--warn); }
-.atu-linha { padding: 10px 16px; }
-.atu-linha p, .atu-titulo { margin: 0; }
-.atu-titulo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.atu-pacote { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
-.atu-pacote p { margin: 0; }
+.atu-compacta { padding: 8px 14px; gap: 0; }
+.atu-titulo { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 4px 0; }
+.atu-item { border-top: 1px solid var(--line); padding: 6px 0; }
+.atu-row { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; }
+.atu-resumo { flex: 1 1 320px; min-width: 0; }
+.atu-acoes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.atu-form { display: contents; }
+.atu-acoes button:not(.link) { padding: 5px 12px; font-size: 14px; }
+.atu-toggle { font-size: 13px; white-space: nowrap; }
+.atu-corpo { display: grid; gap: 8px; padding: 8px 0 4px; }
+.atu-corpo p { margin: 0; }
 .atu-lista { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 .atu-check { display: flex; gap: 8px; align-items: center; }
+.atu-conferir { display: grid; gap: 8px; }
 .atu-recente { font-size: 14px; }
-.atu-desfazer summary { cursor: pointer; color: var(--muted); font-size: 13px; }
-.atu-desfazer[open] summary { margin-bottom: 8px; }
+.atu-compacta .faixa-travada { margin: 4px 0; }
