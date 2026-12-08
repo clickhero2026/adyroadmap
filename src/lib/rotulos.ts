@@ -73,6 +73,11 @@ export function hojeSP(base = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(base);
 }
 
+/** Dias corridos de `de` até `ate` (negativo se `ate` já passou). */
+export function diasEntre(de: string, ate: string) {
+  return Math.round((Date.parse(`${ate}T12:00:00Z`) - Date.parse(`${de}T12:00:00Z`)) / 86400000);
+}
+
 export function somarDias(d: string, n: number) {
   const x = new Date(`${d}T12:00:00Z`);
   x.setUTCDate(x.getUTCDate() + n);
@@ -104,7 +109,7 @@ export function diasUteisAtras(d: string, n: number) {
 }
 
 export const COR_SAUDE: Record<string, { nome: string; emoji: string; frase: string }> = {
-  verde: { nome: "Saudável", emoji: "🟢", frase: "Roadmap em dia" },
+  verde: { nome: "Saudável", emoji: "🟢", frase: "Todos os objetivos em dia" },
   amarelo: { nome: "Atenção", emoji: "🟡", frase: "Roadmap pede atenção" },
   vermelho: { nome: "Crítico", emoji: "🔴", frase: "Roadmap com atrasos importantes" },
 };
