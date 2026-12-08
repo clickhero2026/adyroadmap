@@ -141,6 +141,13 @@
       "when": 1796437589811,
       "tag": "0019_status_pelo_prazo",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796437689811,
+      "tag": "0020_teste_automatico",
+      "breakpoints": true
     }
   ]
 }

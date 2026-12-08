@@ -479,3 +479,47 @@ test("lote: aprovada não recebe tarefa nova; travada tenta de novo; desfazer vo
   }
   await rejeita(d.desfazerAtualizacao(aid), /publicada/);
 });
+
+test("teste automático na hmg: merge com testar leva ao agente testador; passou vai para o Rafael, falhou vai para ajuste", async () => {
+  const id = await ateHomologacao();
+  await d.situacaoDoPr(id, { situacao: "mergeado", base: "hmg", testar: true });
+  let t = await d.buscarTarefa(id);
+  assert.equal(t.etapa_agente, "testando_hmg");
+  assert.equal(t.status, "em_validacao");
+  assert.ok((await d.filaDosAgentes()).tarefas.some((x) => x.id === id), "o testador pega da fila");
+  // Do teste só sai para em_homologacao ou ajuste.
+  await rejeita(d.etapaPeloAgente(id, { etapa: "pronto_validar", link: "https://github.com/o/r/pull/11" }), /em_homologacao/);
+  // Rafael não pede ajuste enquanto o agente testa (não é a vez dele).
+  await rejeita(d.pedirAjuste(id, "Rafael", "mude X"), /não está esperando você/);
+
+  await d.etapaPeloAgente(id, { etapa: "ajuste", agente: "testador", texto: "❌ Passo 2 falhou" });
+  t = await d.buscarTarefa(id);
+  assert.equal(t.etapa_agente, "ajuste");
+  const ultimo = (await d.listarEventos(id)).at(-1);
+  assert.equal(ultimo.autor, "testador");
+  assert.match(ultimo.texto, /Passo 2 falhou/);
+
+  // Agente corrige, novo PR, merge, teste passa.
+  await d.etapaPeloAgente(id, { etapa: "pronto_validar", link: "https://github.com/o/r/pull/12" });
+  await d.situacaoDoPr(id, { situacao: "mergeado", base: "hmg", testar: true });
+  await d.etapaPeloAgente(id, { etapa: "em_homologacao", agente: "testador", texto: "✅ Tudo passou" });
+  t = await d.buscarTarefa(id);
+  assert.equal(t.etapa_agente, "em_homologacao");
+  // Fora do teste, o agente não manda direto para a homologação.
+  await d.pedirAjuste(id, "Rafael", "mais uma coisa");
+  await rejeita(d.etapaPeloAgente(id, { etapa: "em_homologacao" }), /Etapa inválida/);
+});
+
+test("teste automático: o Rafael pode aprovar sem esperar o agente, e o registro aceita prints", async () => {
+  const id = await ateHomologacao();
+  await d.situacaoDoPr(id, { situacao: "mergeado", base: "hmg", testar: true });
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+  const arquivo = { name: "passo-1.png", size: png.length, arrayBuffer: async () => png.buffer.slice(png.byteOffset, png.byteOffset + png.length) };
+  const ev = await d.registrarEvento(id, "testador", "registro", "Passo 1 ✅", [arquivo]);
+  const anexos = await d.listarAnexos(id);
+  assert.ok(anexos.some((a) => a.evento_id === ev && a.nome === "passo-1.png"));
+  await d.mandarParaAtualizacao(id, "Rafael");
+  assert.equal((await d.buscarTarefa(id)).etapa_agente, "na_atualizacao");
+  // O resultado do agente que chega depois é recusado (a tarefa já saiu do teste).
+  await rejeita(d.etapaPeloAgente(id, { etapa: "em_homologacao" }), /./);
+});

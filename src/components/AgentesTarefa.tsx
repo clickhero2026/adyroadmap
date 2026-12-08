@@ -141,7 +141,7 @@ const CHAMADA: Record<string, string> = {
   pronto_validar:
     "O PR para a homologação está pronto. Faça o merge do PR para a mudança subir na homologação e teste lá. Se estiver certo, use Aprovado.",
   em_homologacao:
-    "A mudança já está na homologação. Teste lá. Se estiver certo, use Aprovado: ela sobe para produção junto com as outras na próxima atualização (terça ou sexta, 22h).",
+    "A mudança já está na homologação. Confira o relatório do teste automático e os prints no histórico (ou teste você mesmo pelo roteiro). Se estiver certo, use Aprovado: ela sobe para produção junto com as outras na próxima atualização (terça ou sexta, 22h).",
   pronto_producao:
     "Urgente: o PR para produção está pronto, só com esta mudança. Abra e faça o merge. Depois do merge, a tarefa pede para você conferir em produção.",
   conferir_producao:
@@ -386,6 +386,25 @@ export function AgentesTarefa({
             <div className="acoes">
               <button className="primario" type="submit" formAction={acaoMandarAtualizacao}>
                 ✅ Aprovado, vai na próxima atualização
+              </button>
+              <button type="submit" formAction={acaoMandarProducao}>
+                🚨 Urgente: enviar agora
+              </button>
+            </div>
+          </form>
+        )}
+
+        {t.etapa_agente === "testando_hmg" && (
+          <form className="form-limpo">
+            <Ocultos id={t.id} voltar={voltar} />
+            <p>
+              🧪 A mudança já está na homologação. Um agente está testando lá, seguindo o roteiro, e vai anexar os prints no
+              histórico. Você não precisa fazer nada agora: quando ele terminar, a tarefa pede a sua conferência.
+            </p>
+            <p className="small muted">Se você mesmo já testou, pode aprovar sem esperar.</p>
+            <div className="acoes">
+              <button type="submit" formAction={acaoMandarAtualizacao}>
+                ✅ Já testei, vai na próxima atualização
               </button>
               <button type="submit" formAction={acaoMandarProducao}>
                 🚨 Urgente: enviar agora
