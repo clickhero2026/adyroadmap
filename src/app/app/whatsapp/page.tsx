@@ -1,4 +1,4 @@
-// Conexão do WhatsApp e resumo automático para o grupo dos diretores (só admin).
+// WhatsApp (só admin): conexão, atualizações do roadmap para os diretores, demandas e semanal dos sócios.
 import { AbasConfiguracoes } from "@/components/Nav";
 import { exigirAdmin } from "@/lib/auth";
 import { resumoRoadmap } from "@/lib/dados";
@@ -53,8 +53,8 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
         <div>
           <h1>WhatsApp</h1>
           <p>
-            Resumo do roadmap no grupo dos diretores a cada 3 dias úteis, recebimento de demandas por um grupo seu, que viram
-            tarefas no quadro, e o resumo da semanal dos sócios no grupo deles.
+            Três usos, cada um no seu bloco: atualizações do roadmap no grupo dos diretores, demandas que viram tarefas no
+            quadro e o resumo da semanal dos sócios.
           </p>
         </div>
       </header>
@@ -105,47 +105,7 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
             <p style={{ marginTop: 0 }}>
               Número conectado: <b>+{e.numero}</b>
             </p>
-            <form action={acaoWhatsAppSalvar} className="form" style={{ padding: 0, border: 0 }}>
-              <div className="linha">
-                <label>
-                  Grupo dos diretores
-                  <select name="grupo_id" defaultValue={e.grupo_id ?? ""} required>
-                    <option value="" disabled>
-                      Escolha o grupo…
-                    </option>
-                    {e.grupos.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.nome}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Horário do envio
-                  <select name="hora" defaultValue={e.hora}>
-                    {Array.from({ length: 14 }, (_, i) => i + 7).map((h) => (
-                      <option key={h} value={h}>
-                        {h}h
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <label className="check">
-                <input type="checkbox" name="ativo" defaultChecked={e.ativo} /> Enviar automaticamente a cada 3 dias úteis
-              </label>
-              <div className="acoes">
-                <button className="primario" type="submit">
-                  Salvar
-                </button>
-              </div>
-            </form>
-            <div className="acoes" style={{ marginTop: 12 }}>
-              <form action={acaoWhatsAppEnviar}>
-                <button type="submit" disabled={!e.grupo_id}>
-                  Enviar agora
-                </button>
-              </form>
+            <div className="acoes">
               <form action={acaoWhatsAppGrupos}>
                 <button type="submit">Atualizar lista de grupos</button>
               </form>
@@ -155,14 +115,89 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
                 </button>
               </form>
             </div>
-            <p className="small muted" style={{ marginBottom: 0 }}>
-              {e.ativo && e.grupo_id && proximo
-                ? `Próximo envio automático: ${dataBR(proximo)}, a partir das ${e.hora}h, no grupo ${e.grupo_nome}.`
-                : "Envio automático desligado."}
-            </p>
           </>
         )}
       </section>
+
+      {e.status === "conectado" && (
+        <section className="summary bloco-atualizacoes">
+          <div className="cabecalho" style={{ marginBottom: 4 }}>
+            <h2 style={{ margin: 0 }}>Atualizações do roadmap para os diretores</h2>
+            <span className={`badge ${e.ativo && e.grupo_id ? "done" : "mute"}`}>{e.ativo && e.grupo_id ? "Automático ligado" : "Automático desligado"}</span>
+          </div>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Mensagem com o que foi concluído, o que está em andamento e em testes, mandada no grupo dos diretores a cada 3 dias
+            úteis. Também dá para mandar na hora com <b>Enviar agora</b>.
+          </p>
+          <form action={acaoWhatsAppSalvar} className="form" style={{ padding: 0, border: 0 }}>
+            <div className="linha">
+              <label>
+                Grupo dos diretores
+                <select name="grupo_id" defaultValue={e.grupo_id ?? ""} required>
+                  <option value="" disabled>
+                    Escolha o grupo…
+                  </option>
+                  {e.grupos.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.nome}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Horário do envio
+                <select name="hora" defaultValue={e.hora}>
+                  {Array.from({ length: 14 }, (_, i) => i + 7).map((h) => (
+                    <option key={h} value={h}>
+                      {h}h
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label className="check">
+              <input type="checkbox" name="ativo" defaultChecked={e.ativo} /> Enviar automaticamente a cada 3 dias úteis
+            </label>
+            <div className="acoes">
+              <button className="primario" type="submit">
+                Salvar
+              </button>
+            </div>
+          </form>
+          <div className="acoes" style={{ marginTop: 12 }}>
+            <form action={acaoWhatsAppEnviar}>
+              <button type="submit" disabled={!e.grupo_id}>
+                Enviar agora
+              </button>
+            </form>
+          </div>
+          <p className="small muted" style={{ margin: 0 }}>
+            {e.ativo && e.grupo_id && proximo
+              ? `Próximo envio automático: ${dataBR(proximo)}, a partir das ${e.hora}h, no grupo ${e.grupo_nome}.`
+              : "Envio automático desligado: a mensagem só sai quando você clica em Enviar agora."}
+          </p>
+
+          <h3 style={{ marginTop: 8 }}>Prévia da próxima mensagem</h3>
+          <p className="small muted" style={{ margin: 0 }}>
+            Concluídos desde {dataBR(somarDias(desde, 1))}. A mensagem é montada na hora do envio, então pode mudar até lá.
+          </p>
+          <pre className="whats">{previa}</pre>
+
+          <h3 style={{ marginTop: 8 }}>Últimos envios</h3>
+          {!envios.length && <p className="muted" style={{ margin: 0 }}>Nenhum envio ainda.</p>}
+          <ul className="checks">
+            {envios.map((v) => (
+              <li key={v.id}>
+                <span className={`badge ${v.ok ? "done" : "late"}`}>{v.ok ? "Enviado" : "Falhou"}</span>
+                <div>
+                  {v.enviado_em} · {v.manual ? "manual" : "automático"}
+                  {v.erro && <div className="small txt-late">{v.erro}</div>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {e.status === "conectado" && (
         <section className="summary">
@@ -332,29 +367,6 @@ export default async function WhatsApp({ searchParams }: { searchParams: Promise
         </section>
       )}
 
-      <section className="summary">
-        <h2>Prévia da próxima mensagem</h2>
-        <p className="small muted" style={{ marginTop: 0 }}>
-          Concluídos desde {dataBR(somarDias(desde, 1))}. A mensagem é montada na hora do envio, então pode mudar até lá.
-        </p>
-        <pre className="whats">{previa}</pre>
-      </section>
-
-      <section className="summary">
-        <h2>Últimos envios</h2>
-        {!envios.length && <p className="muted" style={{ margin: 0 }}>Nenhum envio ainda.</p>}
-        <ul className="checks">
-          {envios.map((v) => (
-            <li key={v.id}>
-              <span className={`badge ${v.ok ? "done" : "late"}`}>{v.ok ? "Enviado" : "Falhou"}</span>
-              <div>
-                {v.enviado_em} · {v.manual ? "manual" : "automático"}
-                {v.erro && <div className="small txt-late">{v.erro}</div>}
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>
     </div>
   );
 }
