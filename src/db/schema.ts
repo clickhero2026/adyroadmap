@@ -279,3 +279,42 @@ export const reunioes = pgTable("reunioes", {
   enviadaEm: timestamp("enviada_em", { withTimezone: true }),
   erro: text("erro"),
 });
+
+// Decisões estratégicas do board (09/12, Rafael): os sócios mandam a pergunta e os materiais (pela tela Decisões
+// ou com "decidir:" no grupo dos sócios no WhatsApp). O orquestrador na VPS roda o loop de decisão
+// (codex-agente revisao/decidir.py) e devolve o parecer, que aparece na tela e vai resumido para o grupo.
+export const decisoes = pgTable("decisoes", {
+  id: serial("id").primaryKey(),
+  pergunta: text("pergunta").notNull(),
+  contexto: text("contexto").notNull().default(""), // texto colado pelos sócios (vira material M1)
+  pesquisar: boolean("pesquisar").notNull().default(false), // busca dados na internet
+  status: text("status").notNull().default("na_fila"), // na_fila | analisando | pronta | falhou
+  origem: text("origem").notNull().default("painel"), // painel | whatsapp
+  pedidaPor: text("pedida_por").notNull(),
+  grupoId: text("grupo_id"), // WhatsApp: grupo onde responder
+  msgId: text("msg_id"), // WhatsApp: mensagem do pedido (para citar)
+  parecer: text("parecer"), // Markdown do juiz
+  recomendacao: text("recomendacao"),
+  custoUsd: text("custo_usd"),
+  erro: text("erro"),
+  avisoWhatsapp: text("aviso_whatsapp"), // null (não precisa) | pendente | enviado
+  criadaEm: timestamp("criada_em", { withTimezone: true }).notNull().defaultNow(),
+  iniciadaEm: timestamp("iniciada_em", { withTimezone: true }),
+  concluidaEm: timestamp("concluida_em", { withTimezone: true }),
+});
+
+export const decisaoAnexos = pgTable(
+  "decisao_anexos",
+  {
+    id: serial("id").primaryKey(),
+    decisaoId: integer("decisao_id")
+      .notNull()
+      .references(() => decisoes.id, { onDelete: "cascade" }),
+    nome: text("nome").notNull(),
+    tipo: text("tipo").notNull(),
+    tamanho: integer("tamanho").notNull(),
+    dados: bytea("dados").notNull(),
+    criadoEm: timestamp("criado_em", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("decisao_anexos_decisao_idx").on(t.decisaoId)],
+);

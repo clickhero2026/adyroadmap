@@ -1231,7 +1231,7 @@ export type AnexoInfo = {
   /** Endereço na API dos agentes (com AGENTES_API_TOKEN). A tela usa /app/anexos/:id. */
   url: string;
 };
-type AnexoPronto = { nome: string; tipo: string; dados: Buffer };
+export type AnexoPronto = { nome: string; tipo: string; dados: Buffer };
 
 /** Confere o começo do arquivo: a extensão sozinha não garante que é PDF ou imagem. */
 function conteudoConfere(tipo: string, b: Buffer) {
@@ -1271,7 +1271,7 @@ function nomeLimpo(nome: string) {
 }
 
 /** Valida tipo, tamanho e conteúdo de todos os arquivos antes de gravar qualquer coisa. */
-async function prepararAnexos(arquivos: ArquivoEnviado[]): Promise<AnexoPronto[]> {
+export async function prepararAnexos(arquivos: ArquivoEnviado[]): Promise<AnexoPronto[]> {
   const lista = arquivos.filter((f) => f && f.size > 0);
   if (lista.length > MAX_ANEXOS) throw new ErroValidacao(`Envie no máximo ${MAX_ANEXOS} arquivos de uma vez`);
   const total = lista.reduce((n, f) => n + f.size, 0);

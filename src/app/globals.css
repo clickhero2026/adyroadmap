@@ -578,3 +578,18 @@ pre.whats { white-space: pre-wrap; font-family: var(--font-body, inherit); font-
 @media (max-width: 480px) {
   .saude-blocos, .grupos-andamento { grid-template-columns: 1fr; }
 }
+
+/* Parecer das decisões (Markdown) */
+.md { display: flex; flex-direction: column; gap: 10px; line-height: 1.55; }
+.md h2 { font-size: 18px; margin: 18px 0 0; padding-top: 14px; border-top: 1px solid var(--line); }
+.md h2:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.md h3, .md h4 { font-size: 15px; margin: 10px 0 0; }
+.md p, .md ul, .md ol { margin: 0; }
+.md ul, .md ol { padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
+.md-tabela { overflow-x: auto; }
+.md table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.md th, .md td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.md th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.recomendacao-decisao { border-left: 4px solid var(--done); font-size: 16px; }
+.card .md p { color: var(--ink); font-size: 15px; }
+.md h2 + p { font-size: 16px; }

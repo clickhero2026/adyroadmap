@@ -2,7 +2,8 @@
 // Ações das telas internas. Cada uma confere se quem pede é admin antes de gravar.
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { exigirAdmin } from "@/lib/auth";
+import { exigirAdmin, exigirUsuario } from "@/lib/auth";
+import { pedirDecisao, repetirDecisao } from "@/lib/decisoes";
 import { comandoWhatsApp, salvarConfigWhatsApp } from "@/lib/whatsapp";
 import { salvarConfigDemandas } from "@/lib/demandas";
 import { liberarReuniao, salvarConfigReunioes } from "@/lib/reunioes";
@@ -321,4 +322,38 @@ export async function acaoReunioesSalvar(form: FormData) {
 export async function acaoReuniaoEnviar(form: FormData) {
   const id = Number(form.get("id"));
   await tentar("/app/whatsapp?ok=" + encodeURIComponent("Vai para o grupo em até 2 minutos"), () => liberarReuniao(id));
+}
+
+// ---------- decisões do board (admin e diretores) ----------
+
+export async function acaoPedirDecisao(form: FormData) {
+  const eu = await exigirUsuario();
+  let id = 0;
+  try {
+    id = await pedirDecisao(
+      {
+        pergunta: String(form.get("pergunta") ?? ""),
+        contexto: String(form.get("contexto") ?? ""),
+        pesquisar: form.get("pesquisar") === "on",
+        pedidaPor: eu.nome,
+      },
+      arquivos(form),
+    );
+  } catch (e) {
+    if (e instanceof ErroValidacao) voltar("/app/decisoes", e.message);
+    throw e;
+  }
+  voltar(`/app/decisoes/${id}`);
+}
+
+export async function acaoRepetirDecisao(form: FormData) {
+  await exigirUsuario();
+  const id = Number(form.get("id"));
+  try {
+    await repetirDecisao(id);
+  } catch (e) {
+    if (e instanceof ErroValidacao) voltar(`/app/decisoes/${id}`, e.message);
+    throw e;
+  }
+  voltar(`/app/decisoes/${id}`);
 }
