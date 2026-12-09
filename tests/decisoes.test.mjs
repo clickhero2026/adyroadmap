@@ -78,6 +78,9 @@ test("falha guarda o erro e pode ser repetida", async () => {
 test("validações: pergunta curta e limite por dia", async () => {
   await assert.rejects(() => d.pedirDecisao({ pergunta: "curta", pedidaPor: "x" }), /pelo menos 10/);
   await sql`INSERT INTO decisoes (pergunta, pedida_por) SELECT 'pergunta antiga ' || g, 'x' FROM generate_series(1, ${d.LIMITE_POR_DIA}) g`;
+  assert.equal(await d.pedidasHoje(), d.LIMITE_POR_DIA);
+  assert.equal(d.textoRestantes(d.LIMITE_POR_DIA), "acabaram as 20 de hoje; amanhã zera");
+  assert.equal(d.textoRestantes(19), "falta 1 de 20 hoje");
   await assert.rejects(() => d.pedirDecisao({ pergunta: "Stripe ou Asaas de novo?", pedidaPor: "x" }), /Limite/);
 });
 
@@ -90,6 +93,7 @@ test("WhatsApp: decidir: no grupo dos sócios vira pedido e o parecer pronto vol
     arquivo: { mime: "application/pdf", base64: Buffer.from("%PDF-1.4 teste").toString("base64"), nome: "proposta.pdf" },
   });
   assert.match(r.resposta, /Recebi: "Stripe ou Asaas\?" \(com o arquivo\)/);
+  assert.match(r.resposta, /faltam 19 de 20 hoje/);
   assert.match(r.resposta, /https:\/\/painel\.teste\/app\/decisoes\/\d+/);
   const [fila] = await d.filaDecisoes();
   assert.equal(fila.pesquisar, true);

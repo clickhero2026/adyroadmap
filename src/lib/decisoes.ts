@@ -57,8 +57,7 @@ export async function pedirDecisao(p: Pedido, arquivos: ArquivoEnviado[] = [], p
   if (pergunta.length > MAX_PERGUNTA) throw new ErroValidacao(`A pergunta passa de ${MAX_PERGUNTA} caracteres; o resto vai no campo de materiais`);
   if (contexto.length > MAX_CONTEXTO) throw new ErroValidacao(`Os materiais em texto passam de ${MAX_CONTEXTO} caracteres; mande o resto como PDF`);
   const sql = db();
-  const [{ n }] = await sql<{ n: number }[]>`
-    SELECT count(*)::int AS n FROM decisoes WHERE criada_em >= (now() AT TIME ZONE 'America/Sao_Paulo')::date AT TIME ZONE 'America/Sao_Paulo'`;
+  const n = await pedidasHoje();
   if (n >= LIMITE_POR_DIA) throw new ErroValidacao(`Limite de ${LIMITE_POR_DIA} decisões por dia atingido. Tente amanhã.`);
   const anexos = [...prontos, ...(arquivos.length ? await prepararAnexos(arquivos) : [])];
   return sql.begin(async (tx) => {
@@ -73,6 +72,21 @@ export async function pedirDecisao(p: Pedido, arquivos: ArquivoEnviado[] = [], p
     }
     return d.id;
   });
+}
+
+/** Decisões pedidas hoje (dia de São Paulo), pela tela e pelo WhatsApp juntas. Conta para o limite diário. */
+export async function pedidasHoje() {
+  const [{ n }] = await db()<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM decisoes
+    WHERE criada_em >= (now() AT TIME ZONE 'America/Sao_Paulo')::date AT TIME ZONE 'America/Sao_Paulo'`;
+  return n;
+}
+
+/** "faltam 18 de 20 hoje" (ou "acabaram as 20 de hoje"). */
+export function textoRestantes(usadas: number) {
+  const faltam = Math.max(0, LIMITE_POR_DIA - usadas);
+  if (!faltam) return `acabaram as ${LIMITE_POR_DIA} de hoje; amanhã zera`;
+  return `${faltam === 1 ? "falta 1" : `faltam ${faltam}`} de ${LIMITE_POR_DIA} hoje`;
 }
 
 export async function listarDecisoes(limite = 50) {
@@ -196,7 +210,8 @@ export async function receberDecisaoWhatsApp(m: {
     return {
       resposta:
         `🧭 Recebi: "${cmd.pergunta.slice(0, 160)}"${prontos.length ? " (com o arquivo)" : ""}. ` +
-        `Três análises independentes + checagem; o parecer chega aqui em uns 5 minutos.\n${baseUrl()}/app/decisoes/${id}`,
+        `Três análises independentes + checagem; o parecer chega aqui em uns 5 minutos ` +
+        `(${textoRestantes(await pedidasHoje())}).\n${baseUrl()}/app/decisoes/${id}`,
     };
   } catch (e) {
     if (e instanceof ErroValidacao) return { resposta: `🧭 Não deu para pedir: ${e.message}` };

@@ -593,3 +593,6 @@ pre.whats { white-space: pre-wrap; font-family: var(--font-body, inherit); font-
 .recomendacao-decisao { border-left: 4px solid var(--done); font-size: 16px; }
 .card .md p { color: var(--ink); font-size: 15px; }
 .md h2 + p { font-size: 16px; }
+.contador-decisoes { display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; font-size: 13px; color: var(--muted); line-height: 1.35; }
+.contador-decisoes strong { font-size: 28px; color: var(--done); line-height: 1; }
+.contador-decisoes.zerado strong { color: var(--late); }
