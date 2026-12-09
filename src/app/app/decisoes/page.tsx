@@ -1,7 +1,7 @@
 // Decisões do board (admin e diretores): pergunta + materiais → parecer sem viés feito por IAs de empresas diferentes.
 import Link from "next/link";
 import { exigirUsuario } from "@/lib/auth";
-import { LIMITE_POR_DIA, MAX_CONTEXTO, MAX_PERGUNTA, NOME_STATUS_DECISAO, listarDecisoes } from "@/lib/decisoes";
+import { LIMITE_POR_DIA, MAX_CONTEXTO, MAX_PERGUNTA, NOME_STATUS_DECISAO, listarDecisoes, pedidasHoje } from "@/lib/decisoes";
 import { dataHoraBR } from "@/lib/rotulos";
 import { CampoAnexos } from "@/components/CampoAnexos";
 import { AtualizarSozinho } from "@/components/AtualizarSozinho";
@@ -12,7 +12,8 @@ export const dynamic = "force-dynamic";
 export default async function Decisoes({ searchParams }: { searchParams: Promise<{ erro?: string }> }) {
   await exigirUsuario();
   const { erro } = await searchParams;
-  const lista = await listarDecisoes();
+  const [lista, usadas] = await Promise.all([listarDecisoes(), pedidasHoje()]);
+  const faltam = Math.max(0, LIMITE_POR_DIA - usadas);
   const andando = lista.some((d) => d.status === "na_fila" || d.status === "analisando");
   return (
     <div className="wrap" style={{ maxWidth: 1000 }}>
@@ -25,6 +26,14 @@ export default async function Decisoes({ searchParams }: { searchParams: Promise
             quarta confere as fontes e o viés, e um juiz escreve o parecer. Leva uns 5 minutos. Também dá para pedir no grupo
             dos sócios com <strong>decidir:</strong> e a pergunta.
           </p>
+        </div>
+        <div className={`contador-decisoes${faltam ? "" : " zerado"}`} aria-label="Decisões que ainda dá para pedir hoje">
+          <strong>{faltam}</strong>
+          <span>
+            de {LIMITE_POR_DIA} ainda hoje
+            <br />
+            {usadas} {usadas === 1 ? "pedida" : "pedidas"} · zera à meia-noite
+          </span>
         </div>
       </header>
       {erro && <p className="erro">{erro}</p>}
@@ -58,10 +67,12 @@ export default async function Decisoes({ searchParams }: { searchParams: Promise
             Buscar dados atuais na internet também (preços, regras, concorrentes)
           </label>
           <div>
-            <button className="primario" type="submit">
+            <button className="primario" type="submit" disabled={!faltam}>
               Pedir parecer
             </button>{" "}
-            <span className="small muted">Até {LIMITE_POR_DIA} por dia.</span>
+            <span className="small muted">
+              {faltam ? `Faltam ${faltam} de ${LIMITE_POR_DIA} hoje (tela e WhatsApp juntos).` : "Acabaram as de hoje; amanhã zera."}
+            </span>
           </div>
         </form>
       </details>
