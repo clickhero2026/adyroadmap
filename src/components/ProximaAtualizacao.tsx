@@ -5,7 +5,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { PainelAtualizacao, TarefaDaAtualizacao, TarefaDoTime } from "@/lib/dados";
-import { STATUS_ATUALIZACAO, dataHoraBR, janelaBR } from "@/lib/rotulos";
+import { STATUS_ATUALIZACAO, dataHoraBR, janelaBR, proximaJanela } from "@/lib/rotulos";
 import { TextoFormatado } from "@/components/TextoFormatado";
 import { Recolhivel } from "@/components/Recolhivel";
 import {
@@ -56,6 +56,15 @@ export function ProximaAtualizacao({ p, conferir }: { p: PainelAtualizacao; conf
   const vazio = !a && !p.esperando.length && !conferir.length && !p.recentes.length;
   const suaVez = a?.status === "pronta" || a?.status === "travada" || conferir.length > 0;
   const diaPacote = janelaBR(p.proxima).replace(/ às.*/, "");
+  // 09/12: o Rafael não entendia se as esperando iam no pacote de cima. Os textos dizem quando entram e o que o botão faz.
+  const juntaNoPacote = a?.status === "pronta" || a?.status === "travada";
+  const diaSeguinte = a?.janela ? janelaBR(proximaJanela(new Date(a.janela))).replace(/ às.*/, "") : diaPacote;
+  const textoEsperando =
+    a?.status === "aprovada"
+      ? `não entram no pacote aprovado; vão no de ${diaSeguinte}`
+      : juntaNoPacote
+        ? `não estão no pacote acima. Juntar refaz o pacote com elas e pede sua aprovação de novo; sem isso, entram ${diaPacote} ao meio-dia`
+        : `entram no pacote ${diaPacote} ao meio-dia`;
 
   return (
     <section className={`form atualizacao atu-compacta${suaVez ? " sua-vez" : ""}`}>
@@ -122,16 +131,14 @@ export function ProximaAtualizacao({ p, conferir }: { p: PainelAtualizacao; conf
           resumo={
             <>
               <b>{n(p.esperando.length, "tarefa aprovada esperando", "tarefas aprovadas esperando")}</b>{" "}
-              <span className="muted">
-                {a?.status === "aprovada" ? "· vão no pacote seguinte" : `· entram no pacote ${diaPacote} ao meio-dia`}
-              </span>
+              <span className="muted">· {textoEsperando}</span>
             </>
           }
           acoes={
             a?.status !== "aprovada" &&
             a?.status !== "montando" && (
               <Botao id={a?.id ?? 0} acao={acaoMontarAtualizacao}>
-                Montar o pacote agora
+                {juntaNoPacote ? "Juntar ao pacote acima" : "Montar o pacote agora"}
               </Botao>
             )
           }
