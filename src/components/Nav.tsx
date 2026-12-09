@@ -14,6 +14,7 @@ const ITENS = [
   ["/app/time", "Time", true],
   ["/app/diretores", "Diretores", false],
   ["/app/roadmap", "Roadmap interno", false],
+  ["/app/decisoes", "Decisões", false],
 ] as const;
 
 /** `esperando`: tarefas dos agentes que precisam do Rafael (aparece ao lado de "Time"). */

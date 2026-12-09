@@ -1,6 +1,7 @@
 // Worker do WhatsApp: mantém a conexão (Baileys), mostra o QR na tela do painel, manda o resumo
 // do roadmap para o grupo dos diretores a cada 3 dias úteis, repassa ao app as mensagens do grupo de demandas
 // e manda no grupo dos sócios o resumo das Anotações do Gemini da semanal.
+// No grupo dos sócios também atende "decidir: pergunta" (parecer da decisão, POST /api/interno/decisao).
 // Roda no mesmo container, iniciado por start.mjs.
 //
 // Fala com o app por dois caminhos:
@@ -284,6 +285,16 @@ const respostasRecentes = [];
 const recentesDoGrupo = new Map(); // id → mensagem, para a resposta juntada citar a última mensagem do pedido
 let cfgDemandas = { grupo: null, lidoEm: 0 };
 
+let cfgSocios = { grupo: null, lidoEm: 0 };
+/** Grupo dos sócios (o mesmo da semanal): lá o robô só lê mensagens que começam com "decidir". */
+async function grupoSocios() {
+  if (Date.now() - cfgSocios.lidoEm > 30000) {
+    const [c] = await sql`SELECT reunioes_grupo_id FROM whatsapp WHERE id = 1`;
+    cfgSocios = { grupo: c?.reunioes_grupo_id ?? null, lidoEm: Date.now() };
+  }
+  return cfgSocios.grupo;
+}
+
 async function grupoDemandas() {
   if (Date.now() - cfgDemandas.lidoEm > 30000) {
     const [c] = await sql`SELECT demandas_grupo_id, demandas_ativo FROM whatsapp WHERE id = 1`;
@@ -355,6 +366,7 @@ async function numeroDoAutor(s, m) {
 async function tratarMensagem(s, m) {
   const jid = m.key?.remoteJid;
   if (!jid || !m.key.id || enviadasPeloRobo.has(m.key.id)) return;
+  if (jid === (await grupoSocios()) && jid !== (await grupoDemandas())) return tratarDecisao(s, m, jid);
   const grupo = await grupoDemandas();
   if (!grupo || jid !== grupo) return;
   // Só mensagens novas (ao reconectar o WhatsApp pode reenviar mensagens antigas).
@@ -392,6 +404,70 @@ async function tratarMensagem(s, m) {
   if (reagir) await s.sendMessage(jid, { react: { text: reagir, key: m.key } }).catch((e) => log("não consegui reagir:", e.message));
   if (resposta) await responder(s, jid, resposta, demandaId, m);
 }
+
+// ---------- decisões do board (grupo dos sócios) ----------
+
+const LIMITE_PDF = 15 * 1024 * 1024;
+
+async function tratarDecisao(s, m, jid) {
+  if (Number(m.messageTimestamp ?? 0) < Date.now() / 1000 - 600) return;
+  const c = conteudo(m);
+  if (!c || !/^\s*decidir\b/i.test(c.texto)) return; // o resto da conversa dos sócios nem é lido
+  const [nova] = await sql`INSERT INTO whatsapp_recebidas (msg_id) VALUES (${m.key.id}) ON CONFLICT DO NOTHING RETURNING msg_id`;
+  if (!nova) return;
+  let arquivo = null;
+  if (c.baixar?.tipo === "imagem") arquivo = await baixarMidia(s, m, c.baixar);
+  const doc = (m.message?.documentWithCaptionMessage?.message ?? m.message)?.documentMessage;
+  if (doc && doc.mimetype === "application/pdf" && Number(doc.fileLength ?? 0) <= LIMITE_PDF) {
+    try {
+      const buf = await downloadMediaMessage(m, "buffer", {}, { logger, reuploadRequest: s.updateMediaMessage });
+      if (buf?.length && buf.length <= LIMITE_PDF) arquivo = { mime: "application/pdf", base64: buf.toString("base64"), nome: doc.fileName };
+    } catch (e) {
+      log("não consegui baixar o PDF da decisão:", e.message);
+    }
+  }
+  decisoesRecentes.set(m.key.id, m);
+  if (decisoesRecentes.size > 50) decisoesRecentes.delete(decisoesRecentes.keys().next().value);
+  const r = await fetch(`http://127.0.0.1:${PORTA_APP}/api/interno/decisao`, {
+    method: "POST",
+    headers: { "x-interno": TOKEN, "content-type": "application/json" },
+    body: JSON.stringify({ grupoId: jid, texto: c.texto, autor: m.pushName || "", msgId: m.key.id, arquivo }),
+    signal: AbortSignal.timeout(60000),
+  });
+  if (!r.ok) throw new Error(`app respondeu ${r.status} à decisão`);
+  const { resposta } = await r.json();
+  if (resposta && sock === s) await responder(s, jid, resposta, null, m);
+}
+
+/** A cada minuto: parecer pronto vai para o grupo dos sócios, citando o pedido quando ainda está na memória. */
+async function avisarDecisoes() {
+  const s = sock;
+  if (!s || !s.user) return;
+  const r = await fetch(`http://127.0.0.1:${PORTA_APP}/api/interno/decisao`, {
+    method: "POST",
+    headers: { "x-interno": TOKEN, "content-type": "application/json" },
+    body: JSON.stringify({ processar: true }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!r.ok) throw new Error(`app respondeu ${r.status} ao aviso de decisão`);
+  const { envio } = await r.json();
+  if (!envio || sock !== s) return;
+  let ok = true;
+  try {
+    const citada = envio.msgId ? decisoesRecentes.get(envio.msgId) : null;
+    const enviada = await s.sendMessage(envio.grupoId, { text: envio.texto }, citada ? { quoted: citada } : {});
+    if (enviada?.key?.id) enviadasPeloRobo.add(enviada.key.id);
+  } catch (e) {
+    ok = false;
+    log("falha ao avisar a decisão:", e.message);
+  }
+  await fetch(`http://127.0.0.1:${PORTA_APP}/api/interno/decisao`, {
+    method: "POST",
+    headers: { "x-interno": TOKEN, "content-type": "application/json" },
+    body: JSON.stringify({ id: envio.id, ok }),
+  });
+}
+const decisoesRecentes = new Map(); // id do pedido → mensagem (para citar quando o parecer chegar)
 
 /** A cada 30 s o app vê se as mensagens guardadas já esperaram o bastante e devolve a proposta juntada. */
 async function processarGuardadas() {
@@ -511,6 +587,14 @@ setInterval(() => {
   enviarReunioes()
     .catch((e) => log("erro nas anotações da reunião:", e.message))
     .finally(() => (reunioesRodando = false));
+}, 60 * 1000);
+let decisoesRodando = false;
+setInterval(() => {
+  if (decisoesRodando) return;
+  decisoesRodando = true;
+  avisarDecisoes()
+    .catch((e) => log("erro no aviso de decisão:", e.message))
+    .finally(() => (decisoesRodando = false));
 }, 60 * 1000);
 setInterval(() => sql`DELETE FROM whatsapp_recebidas WHERE recebida_em < now() - interval '7 days'`.catch(() => {}), 6 * 3600 * 1000);
 setTimeout(() => talvezEnviar().catch(() => {}), 60 * 1000);
