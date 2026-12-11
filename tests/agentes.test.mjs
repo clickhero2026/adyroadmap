@@ -523,3 +523,102 @@ test("teste automático: o Rafael pode aprovar sem esperar o agente, e o registr
   // O resultado do agente que chega depois é recusado (a tarefa já saiu do teste).
   await rejeita(d.etapaPeloAgente(id, { etapa: "em_homologacao" }), /./);
 });
+
+// ---------- Subtarefas e consulta pelos agentes (11/12) ----------
+
+async function maeAprovada(campos = {}) {
+  const id = await novaTarefa({ titulo: "Tela grande dividida", ...campos });
+  await d.enviarParaAgentes(id, "Rafael");
+  await d.etapaPeloAgente(id, { etapa: "aguardando_ok", texto: "Spec em 3 partes" });
+  await d.aprovarSpec(id, "Rafael");
+  await d.etapaPeloAgente(id, { etapa: "codando", agente: "orquestrador" });
+  return id;
+}
+
+test("subtarefas: só com a spec da principal aprovada", async () => {
+  const id = await novaTarefa();
+  await d.enviarParaAgentes(id, "Rafael");
+  await rejeita(d.criarSubtarefas(id, { subtarefas: [{ titulo: "Parte 2", descricao: "x" }] }), /não foi aprovada/);
+  const fora = await novaTarefa();
+  await rejeita(d.criarSubtarefas(fora, { subtarefas: [{ titulo: "Parte 2", descricao: "x" }] }), /não está com os agentes/);
+  const mae = await maeAprovada();
+  await rejeita(d.criarSubtarefas(mae, { subtarefas: [] }), /lista/);
+  await rejeita(d.criarSubtarefas(mae, { subtarefas: [{ titulo: "Sem descrição" }] }), /descrição/);
+});
+
+test("subtarefas: nascem aprovadas, ligadas à principal, e cada parte espera a anterior entrar na homologação", async () => {
+  const mae = await maeAprovada({ peso: 3 });
+  const criadas = await d.criarSubtarefas(mae, {
+    subtarefas: [
+      { titulo: "Parte 2: lista", descricao: "Fazer a lista.\nPronto quando: aparece" },
+      { titulo: "Parte 3: filtros", descricao: "Filtros.\nPronto quando: filtra", peso: 1 },
+      { titulo: "Parte 4: textos", descricao: "Textos soltos.", depende_da_anterior: false },
+    ],
+  });
+  assert.equal(criadas.length, 3);
+  const [p2, p3, p4] = await Promise.all(criadas.map((c) => d.buscarTarefa(c.id)));
+  assert.equal(p2.tarefa_mae_id, mae);
+  assert.equal(p2.espera_tarefa_id, mae, "a primeira parte espera a principal");
+  assert.equal(p3.espera_tarefa_id, p2.id, "a seguinte espera a anterior");
+  assert.equal(p4.espera_tarefa_id, null);
+  assert.equal(p2.etapa_agente, "aprovada");
+  assert.equal(p2.status, "a_fazer", "esperando não conta como fazendo");
+  assert.equal(p2.peso, 3, "peso herdado da principal");
+  assert.equal(p3.peso, 1);
+  assert.equal(p2.objetivo_id, 1);
+  assert.equal(p2.prazo, "2030-01-10");
+  assert.ok(await d.specAprovada(p2.id), "aprovação herdada da spec da principal");
+  const historicoMae = await d.listarEventos(mae);
+  assert.match(historicoMae.at(-1).texto, /Parte 2: lista.*homologação/s);
+
+  // Na fila: só a parte independente. As outras esperam.
+  let fila = (await d.filaDosAgentes()).tarefas.map((t) => t.id);
+  assert.ok(fila.includes(p4.id));
+  assert.ok(!fila.includes(p2.id) && !fila.includes(p3.id));
+
+  // A principal entra na homologação: a parte 2 vai para a fila, a 3 continua esperando.
+  await d.etapaPeloAgente(mae, { etapa: "pronto_validar", link: "https://github.com/x/y/pull/9" });
+  fila = (await d.filaDosAgentes()).tarefas.map((t) => t.id);
+  assert.ok(!fila.includes(p2.id), "PR aberto ainda não é homologação");
+  await d.situacaoDoPr(mae, { situacao: "mergeado", base: "hmg", link: "https://github.com/x/y/pull/9" });
+  fila = (await d.filaDosAgentes()).tarefas.map((t) => t.id);
+  assert.ok(fila.includes(p2.id));
+  assert.ok(!fila.includes(p3.id));
+
+  const partes = await d.parentesDaTarefa(p3);
+  assert.equal(partes.mae.id, mae);
+  assert.equal(partes.esperando.id, p2.id);
+  assert.deepEqual((await d.parentesDaTarefa(await d.buscarTarefa(mae))).subtarefas.map((s) => s.id), [p2.id, p3.id, p4.id]);
+
+  // Repetir (ex.: o agente rodou de novo) não duplica.
+  const de_novo = await d.criarSubtarefas(mae, { subtarefas: [{ titulo: "parte 2: LISTA", descricao: "x" }, { titulo: "Parte 5", descricao: "y" }] });
+  assert.deepEqual(de_novo.map((s) => s.ja_existia), [true, false]);
+  assert.equal(de_novo[1].espera_tarefa_id, p2.id);
+  assert.equal((await d.parentesDaTarefa(await d.buscarTarefa(mae))).subtarefas.length, 4);
+});
+
+test("consulta dos agentes: filtros por situação, busca e detalhe com principal e partes", async () => {
+  const mae = await maeAprovada({ titulo: "Consulta: tarefa principal" });
+  const [p2] = await d.criarSubtarefas(mae, { subtarefas: [{ titulo: "Consulta: parte 2", descricao: "Detalhe único zebra" }] });
+  const feita = await novaTarefa({ titulo: "Consulta: já feita" });
+  await d.atualizarTarefa(feita, { status: "concluida" });
+
+  const busca = (await d.consultarTarefas({ busca: "Consulta:" })).tarefas;
+  assert.deepEqual(busca.map((t) => t.titulo).sort(), ["Consulta: já feita", "Consulta: parte 2", "Consulta: tarefa principal"]);
+  const abertas = (await d.consultarTarefas({ busca: "Consulta:", situacao: "abertas" })).tarefas.map((t) => t.id);
+  assert.ok(!abertas.includes(feita) && abertas.includes(mae));
+  const concluidas = (await d.consultarTarefas({ busca: "Consulta:", situacao: "concluidas" })).tarefas.map((t) => t.id);
+  assert.deepEqual(concluidas, [feita]);
+  assert.deepEqual((await d.consultarTarefas({ busca: "zebra" })).tarefas.map((t) => t.id), [p2.id], "busca na descrição");
+  assert.deepEqual((await d.consultarTarefas({ ids: `${mae},${feita}` })).tarefas.map((t) => t.id).sort((a, b) => a - b), [mae, feita]);
+  const comAgentes = (await d.consultarTarefas({ busca: "Consulta:", situacao: "agentes" })).tarefas;
+  assert.equal(comAgentes.find((t) => t.id === mae).etapa_nome, "Programando");
+  await rejeita(d.consultarTarefas({ situacao: "x" }), /situacao/);
+
+  const det = (await d.consultarTarefa(p2.id)).tarefa;
+  assert.equal(det.tarefa_mae.titulo, "Consulta: tarefa principal");
+  assert.equal(det.esperando.id, mae);
+  assert.ok(det.eventos.some((e) => e.tipo === "aprovacao"));
+  assert.deepEqual((await d.consultarTarefa(mae)).tarefa.subtarefas.map((s) => s.titulo), ["Consulta: parte 2"]);
+  assert.equal(await d.consultarTarefa(999999), null);
+});

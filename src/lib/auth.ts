@@ -80,3 +80,18 @@ export function tokenApiValido(req: Request) {
 export function tokenAgentesValido(req: Request) {
   return tokenValido(req, process.env.AGENTES_API_TOKEN);
 }
+
+/**
+ * Token de consulta dos agentes (11/12): o orquestrador da VPS deriva do AGENTES_API_TOKEN e entrega ao Claude Code.
+ * Só lê tarefas (/api/agentes/consulta/*). Quem tem esse token não chega ao AGENTES_API_TOKEN nem escreve no painel.
+ */
+export function tokenConsultaDe(tokenAgentes: string) {
+  return createHmac("sha256", tokenAgentes).update("consulta-tarefas").digest("hex");
+}
+
+/** Rotas de consulta: aceitam o token de consulta e o do próprio orquestrador. */
+export function tokenConsultaValido(req: Request) {
+  const t = process.env.AGENTES_API_TOKEN;
+  if (!t || t.length < 32) return false;
+  return tokenValido(req, t) || tokenValido(req, tokenConsultaDe(t));
+}

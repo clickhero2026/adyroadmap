@@ -1,4 +1,5 @@
 import {
+  type AnyPgColumn,
   boolean,
   customType,
   date,
@@ -91,6 +92,10 @@ export const tarefas = pgTable("tarefas", {
   agente: text("agente"),
   // Atualização (pacote de produção) em que a tarefa entrou. Nulo = esperando a próxima ou fora dela.
   atualizacaoId: integer("atualizacao_id").references(() => atualizacoes.id, { onDelete: "set null" }),
+  // Subtarefa criada pelo agente ao dividir uma tarefa (11/12): a tarefa principal ("mãe").
+  tarefaMaeId: integer("tarefa_mae_id").references((): AnyPgColumn => tarefas.id, { onDelete: "set null" }),
+  // Parte que depende da anterior: fica fora da fila dos agentes até essa tarefa entrar na homologação.
+  esperaTarefaId: integer("espera_tarefa_id").references((): AnyPgColumn => tarefas.id, { onDelete: "set null" }),
   criadaEm: timestamp("criada_em", { withTimezone: true }).notNull().defaultNow(),
 });
 
