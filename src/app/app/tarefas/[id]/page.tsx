@@ -1,7 +1,7 @@
 import { exigirAdmin } from "@/lib/auth";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { buscarTarefa, listarAnexos, listarAreas, listarEventos, listarObjetivos, specAprovada } from "@/lib/dados";
+import { buscarTarefa, listarAnexos, listarAreas, listarEventos, listarObjetivos, parentesDaTarefa, specAprovada } from "@/lib/dados";
 import { PESOS, SITUACAO_TAREFA, STATUS_TAREFA, dataBR } from "@/lib/rotulos";
 import { EscolhaObjetivo } from "@/components/EscolhaObjetivo";
 import { AgentesTarefa, ListaAnexos } from "@/components/AgentesTarefa";
@@ -30,6 +30,8 @@ export default async function EditarTarefa({
     specAprovada(id),
   ]);
   if (!t) notFound();
+  const partes = await parentesDaTarefa(t);
+  const linkTarefa = (outra: number) => `/app/tarefas/${outra}?voltar=${encodeURIComponent(voltar)}`;
   // Os anexos das mensagens aparecem no histórico; aqui ficam só os da própria tarefa.
   const anexos = todosAnexos.filter((a) => !a.evento_id);
   const sit = SITUACAO_TAREFA[t.situacao];
@@ -47,6 +49,36 @@ export default async function EditarTarefa({
         </div>
       </header>
       {erro && <div className="erro">{erro}</div>}
+      {(partes.mae || partes.esperando || partes.subtarefas.length > 0) && (
+        <section className="form bloco-partes">
+          {partes.mae && (
+            <p>
+              Parte da tarefa <Link href={linkTarefa(partes.mae.id)}>{partes.mae.titulo}</Link> (criada pelo agente ao dividir o trabalho).
+            </p>
+          )}
+          {partes.esperando && (
+            <p className="small">
+              ⏳ Os agentes começam quando <Link href={linkTarefa(partes.esperando.id)}>{partes.esperando.titulo}</Link> entrar na homologação
+              (agora: {partes.esperando.etapa_nome}).
+            </p>
+          )}
+          {partes.subtarefas.length > 0 && (
+            <>
+              <h2>Partes desta tarefa ({partes.subtarefas.length})</h2>
+              <ul>
+                {partes.subtarefas.map((p) => (
+                  <li key={p.id}>
+                    <Link href={linkTarefa(p.id)}>{p.titulo}</Link>{" "}
+                    <span className="small muted">
+                      {p.status === "concluida" ? "concluída" : p.status === "cancelada" ? "cancelada" : p.etapa_nome ?? "fora do time"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+      )}
       <FormAutoSalvar acao={acaoAutoSalvarTarefa} className="form">
         <input type="hidden" name="id" value={t.id} />
         <input type="hidden" name="_voltar" value={voltar} />

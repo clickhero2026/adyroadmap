@@ -155,6 +155,13 @@
       "when": 1796789481808,
       "tag": "0021_decisoes",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796992359662,
+      "tag": "0022_subtarefas",
+      "breakpoints": true
     }
   ]
 }

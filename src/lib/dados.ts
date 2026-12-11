@@ -67,6 +67,8 @@ export type Tarefa = {
   etapa_agente: EtapaAgente | null;
   agente: string | null;
   atualizacao_id: number | null;
+  tarefa_mae_id: number | null;
+  espera_tarefa_id: number | null;
 };
 
 export async function listarAreas() {
@@ -98,7 +100,8 @@ export async function buscarObjetivo(id: number) {
 
 // Colunas novas (descrição e etapa dos agentes) vêm da tabela; a view v_tarefas guarda as colunas de quando foi criada.
 const camposTarefa = () => db()`t.id, t.objetivo_id, o.nome AS objetivo_nome, t.titulo, t.status, t.peso, t.responsavel,
-           t.prazo, t.iniciada_em, t.concluida_em, t.link, t.situacao, t.sem_prazo, tt.descricao, tt.etapa_agente, tt.agente, tt.atualizacao_id`;
+           t.prazo, t.iniciada_em, t.concluida_em, t.link, t.situacao, t.sem_prazo, tt.descricao, tt.etapa_agente, tt.agente, tt.atualizacao_id,
+           tt.tarefa_mae_id, tt.espera_tarefa_id`;
 
 export async function listarTarefas(filtro: { objetivoId?: number } = {}) {
   const sql = db();
@@ -1098,6 +1101,199 @@ export async function etapaPeloAgente(id: number, d: DadosEtapaAgente) {
   if (txt) await registrarEvento(id, d.autor ?? agente ?? "orquestrador", "registro", txt);
 }
 
+// ---------- Subtarefas e consulta pelos agentes (11/12, Rafael) ----------
+
+// Etapas em que a tarefa ainda não entrou na homologação. Parte que depende dela espera fora da fila.
+const ANTES_DA_HMG: EtapaAgente[] = ["na_fila", "spec", "aguardando_ok", "aprovada", "codando", "em_revisao", "ajuste", "pronto_validar", "bloqueado"];
+
+/** Trecho SQL: a tarefa `tt` espera outra que ainda não entrou na homologação. */
+function esperandoOutra(sql: ReturnType<typeof db>) {
+  return sql`EXISTS (
+    SELECT 1 FROM tarefas w WHERE w.id = tt.espera_tarefa_id
+      AND w.status NOT IN ('concluida', 'cancelada') AND w.etapa_agente IN ${sql(ANTES_DA_HMG)})`;
+}
+
+export const MAX_SUBTAREFAS = 10;
+const MAX_SUBTAREFAS_POR_VEZ = 6;
+
+export type DadosSubtarefas = { subtarefas?: unknown; autor?: unknown };
+export type SubtarefaCriada = { id: number; titulo: string; espera_tarefa_id: number | null; ja_existia: boolean };
+
+/**
+ * O agente dividiu a tarefa em partes: cria as outras partes como tarefas novas, ligadas à principal.
+ * Só com a spec da principal aprovada (a divisão estava nela). As partes nascem com a aprovação herdada e
+ * entram direto na fila para programar. Com depende_da_anterior (padrão), a parte espera a anterior
+ * (ou a principal, para a primeira) entrar na homologação. Repetir o mesmo título não cria de novo.
+ */
+export async function criarSubtarefas(maeId: number, d: DadosSubtarefas): Promise<SubtarefaCriada[]> {
+  const mae = await tarefaComAgentes(maeId);
+  if (!mae.etapa_agente) throw new ErroValidacao("A tarefa não está com os agentes");
+  if (!(await specAprovada(maeId))) throw new ErroValidacao("A spec da tarefa ainda não foi aprovada pelo Rafael");
+  const autor = texto(d.autor, 60) ?? "orquestrador";
+  if (!Array.isArray(d.subtarefas) || !d.subtarefas.length) throw new ErroValidacao("Mande a lista de subtarefas");
+  if (d.subtarefas.length > MAX_SUBTAREFAS_POR_VEZ) throw new ErroValidacao(`No máximo ${MAX_SUBTAREFAS_POR_VEZ} subtarefas de uma vez`);
+  const partes = d.subtarefas.map((bruta, i) => {
+    const s = (bruta ?? {}) as Record<string, unknown>;
+    const titulo = texto(s.titulo, 300);
+    const descricao = texto(s.descricao, 10000);
+    if (!titulo) throw new ErroValidacao(`Subtarefa ${i + 1}: falta o título`);
+    if (!descricao) throw new ErroValidacao(`Subtarefa ${i + 1}: falta a descrição com os critérios de aceite`);
+    const peso = s.peso === undefined || s.peso === null ? mae.peso : Number(s.peso);
+    if (![1, 2, 3].includes(peso)) throw new ErroValidacao(`Subtarefa ${i + 1}: peso deve ser 1, 2 ou 3`);
+    return { titulo, descricao, peso, depende: s.depende_da_anterior !== false };
+  });
+  const sql = db();
+  return sql.begin(async (tx) => {
+    // Trava a principal: duas chamadas ao mesmo tempo não duplicam as partes.
+    await tx`SELECT id FROM tarefas WHERE id = ${maeId} FOR UPDATE`;
+    const existentes = await tx<{ id: number; titulo: string; espera_tarefa_id: number | null }[]>`
+      SELECT id, titulo, espera_tarefa_id FROM tarefas WHERE tarefa_mae_id = ${maeId} ORDER BY id`;
+    const porTitulo = new Map(existentes.map((e) => [e.titulo.toLowerCase(), e]));
+    const novas = partes.filter((p) => !porTitulo.has(p.titulo.toLowerCase()));
+    if (existentes.length + novas.length > MAX_SUBTAREFAS) {
+      throw new ErroValidacao(`Uma tarefa pode ter no máximo ${MAX_SUBTAREFAS} subtarefas`);
+    }
+    const saida: SubtarefaCriada[] = [];
+    let anterior = maeId;
+    for (const p of partes) {
+      const ja = porTitulo.get(p.titulo.toLowerCase());
+      if (ja) {
+        saida.push({ ...ja, ja_existia: true });
+        anterior = ja.id;
+        continue;
+      }
+      const espera = p.depende ? anterior : null;
+      const [nova] = await tx<{ id: number }[]>`
+        INSERT INTO tarefas (objetivo_id, titulo, peso, responsavel, prazo, descricao, etapa_agente, tarefa_mae_id, espera_tarefa_id)
+        VALUES (${mae.objetivo_id}, ${p.titulo}, ${p.peso}, ${mae.responsavel},
+                GREATEST(COALESCE(${mae.prazo}::date, hoje()), hoje()), ${p.descricao}, 'aprovada', ${maeId}, ${espera})
+        RETURNING id`;
+      await tx`INSERT INTO tarefa_eventos (tarefa_id, autor, tipo, texto) VALUES
+        (${nova.id}, ${autor}, 'envio', ${`Parte da tarefa “${mae.titulo}”, criada pelo agente ao dividir o trabalho.`})`;
+      await tx`INSERT INTO tarefa_eventos (tarefa_id, autor, tipo, texto) VALUES
+        (${nova.id}, ${autor}, 'aprovacao', ${`Aprovada junto com a spec da tarefa “${mae.titulo}”, que já previa esta parte.`})`;
+      saida.push({ id: nova.id, titulo: p.titulo, espera_tarefa_id: espera, ja_existia: false });
+      anterior = nova.id;
+    }
+    const criadas = saida.filter((s) => !s.ja_existia);
+    if (criadas.length) {
+      const nomes = new Map([[maeId, mae.titulo], ...saida.map((s) => [s.id, s.titulo] as [number, string])]);
+      const linhas = criadas.map((s) =>
+        `- “${s.titulo}”: ${s.espera_tarefa_id ? `começa quando “${nomes.get(s.espera_tarefa_id)}” entrar na homologação` : "já está na fila"}`);
+      await tx`INSERT INTO tarefa_eventos (tarefa_id, autor, tipo, texto) VALUES
+        (${maeId}, ${autor}, 'registro', ${`Dividi esta tarefa em partes. As outras partes viraram tarefas no painel, já aprovadas junto com esta spec:\n${linhas.join("\n")}`})`;
+    }
+    return saida;
+  });
+}
+
+export type TarefaConsulta = {
+  id: number;
+  titulo: string;
+  objetivo_id: number;
+  objetivo_nome: string;
+  status: StatusTarefa;
+  situacao: string;
+  etapa_agente: EtapaAgente | null;
+  etapa_nome: string | null;
+  prazo: string | null;
+  concluida_em: string | null;
+  link: string | null;
+  em_producao: boolean;
+  tarefa_mae_id: number | null;
+  espera_tarefa_id: number | null;
+  ultima_atividade: string | null;
+};
+
+export type FiltroConsulta = { busca?: string | null; situacao?: string | null; objetivo?: string | null; ids?: string | null; limite?: string | null };
+
+const SITUACOES_CONSULTA = new Set(["todas", "abertas", "concluidas", "agentes", "producao"]);
+
+function comNomeDaEtapa<T extends { etapa_agente: EtapaAgente | null }>(t: T) {
+  return { ...t, etapa_nome: t.etapa_agente ? ETAPAS_AGENTE[t.etapa_agente]?.nome ?? t.etapa_agente : null };
+}
+
+/**
+ * Lista enxuta das tarefas para os agentes. situacao: todas (padrão), abertas (nem concluída nem cancelada),
+ * concluidas, agentes (com o time agora) ou producao (publicadas em produção). busca procura no título e na descrição.
+ */
+export async function consultarTarefas(f: FiltroConsulta = {}) {
+  const situacao = f.situacao || "todas";
+  if (!SITUACOES_CONSULTA.has(situacao)) throw new ErroValidacao("situacao: use todas, abertas, concluidas, agentes ou producao");
+  const limite = Math.min(Math.max(Number(f.limite) || 200, 1), 500);
+  const ids = (f.ids ?? "").split(",").map((x) => Number(x.trim())).filter((x) => Number.isInteger(x) && x > 0);
+  const objetivo = Number(f.objetivo);
+  const busca = texto(f.busca, 200);
+  const sql = db();
+  const publicado = sql`EXISTS (SELECT 1 FROM tarefa_eventos e WHERE e.tarefa_id = t.id AND e.tipo = 'publicado')`;
+  const filtroSituacao = {
+    todas: sql`TRUE`,
+    abertas: sql`t.status NOT IN ('concluida', 'cancelada')`,
+    concluidas: sql`t.status = 'concluida'`,
+    agentes: sql`tt.etapa_agente IS NOT NULL`,
+    producao: publicado,
+  }[situacao as "todas"];
+  const linhas = await sql<Omit<TarefaConsulta, "etapa_nome">[]>`
+    SELECT t.id, t.titulo, t.objetivo_id, o.nome AS objetivo_nome, t.status, t.situacao, tt.etapa_agente,
+           t.prazo, t.concluida_em, t.link, ${publicado} AS em_producao, tt.tarefa_mae_id, tt.espera_tarefa_id,
+           (SELECT max(e.criado_em)::text FROM tarefa_eventos e WHERE e.tarefa_id = t.id) AS ultima_atividade
+    FROM v_tarefas t JOIN objetivos o ON o.id = t.objetivo_id JOIN tarefas tt ON tt.id = t.id
+    WHERE ${filtroSituacao}
+      AND ${ids.length ? sql`t.id IN ${sql(ids)}` : sql`TRUE`}
+      AND ${Number.isInteger(objetivo) && objetivo > 0 ? sql`t.objetivo_id = ${objetivo}` : sql`TRUE`}
+      AND ${busca ? sql`(t.titulo ILIKE ${"%" + busca + "%"} OR tt.descricao ILIKE ${"%" + busca + "%"} OR o.nome ILIKE ${"%" + busca + "%"})` : sql`TRUE`}
+    ORDER BY t.id DESC
+    LIMIT ${limite}`;
+  return { tarefas: linhas.map(comNomeDaEtapa) };
+}
+
+export type Parente = {
+  id: number;
+  titulo: string;
+  status: StatusTarefa;
+  etapa_agente: EtapaAgente | null;
+  etapa_nome: string | null;
+  tarefa_mae_id: number | null;
+  espera_tarefa_id: number | null;
+};
+
+/** A tarefa principal, as subtarefas e a tarefa que esta espera (tela da tarefa e consulta dos agentes). */
+export async function parentesDaTarefa(t: Pick<Tarefa, "id" | "tarefa_mae_id" | "espera_tarefa_id">) {
+  const linhas = await db()<Omit<Parente, "etapa_nome">[]>`
+    SELECT id, titulo, status, etapa_agente, tarefa_mae_id, espera_tarefa_id FROM tarefas
+    WHERE id IN (${t.tarefa_mae_id ?? 0}, ${t.espera_tarefa_id ?? 0}) OR tarefa_mae_id = ${t.id} ORDER BY id`;
+  const todas: Parente[] = linhas.map(comNomeDaEtapa);
+  const espera = todas.find((p) => p.id === t.espera_tarefa_id);
+  const esperando = !!espera && !["concluida", "cancelada"].includes(espera.status) && !!espera.etapa_agente && ANTES_DA_HMG.includes(espera.etapa_agente);
+  return {
+    mae: todas.find((p) => p.id === t.tarefa_mae_id) ?? null,
+    subtarefas: todas.filter((p) => p.tarefa_mae_id === t.id),
+    // A outra parte ainda não entrou na homologação: esta fica fora da fila dos agentes.
+    esperando: esperando ? espera : null,
+  };
+}
+
+/** Uma tarefa por inteiro para os agentes: descrição, histórico, a principal e as subtarefas. */
+export async function consultarTarefa(id: number) {
+  const t = await buscarTarefa(id);
+  if (!t) return null;
+  const sql = db();
+  const { mae, subtarefas, esperando } = await parentesDaTarefa(t);
+  const [pub] = await sql<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM tarefa_eventos WHERE tarefa_id = ${id} AND tipo = 'publicado') AS ok`;
+  const eventos = (await listarEventos(id)).map((e) => ({ ...e, texto: e.texto.length > 6000 ? e.texto.slice(0, 6000) + "\n[…cortado]" : e.texto }));
+  return {
+    tarefa: {
+      ...comNomeDaEtapa(t),
+      em_producao: pub.ok,
+      tarefa_mae: mae,
+      subtarefas,
+      esperando,
+      eventos,
+      anexos: await listarAnexos(id),
+    },
+  };
+}
+
 export type TarefaFila = Tarefa & { eventos: Evento[]; anexos: AnexoInfo[] };
 
 /** O que o orquestrador deve pegar agora. Com o time pausado, a fila vem vazia. */
@@ -1109,7 +1305,7 @@ export async function filaDosAgentes() {
   const tarefas = await sql<Tarefa[]>`
     SELECT ${camposTarefa()}
     FROM v_tarefas t JOIN objetivos o ON o.id = t.objetivo_id JOIN tarefas tt ON tt.id = t.id
-    WHERE tt.etapa_agente IN ${sql(vezAgentes)}
+    WHERE tt.etapa_agente IN ${sql(vezAgentes)} AND NOT ${esperandoOutra(sql)}
     ORDER BY t.prazo NULLS LAST, t.id`;
   const comEventos = await Promise.all(
     tarefas.map(async (t) => ({ ...t, eventos: await listarEventos(t.id), anexos: await listarAnexos(t.id) })),

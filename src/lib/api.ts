@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { tokenAgentesValido, tokenApiValido } from "./auth";
+import { tokenAgentesValido, tokenApiValido, tokenConsultaValido } from "./auth";
 import { ErroValidacao } from "./dados";
 
 /** Envolve uma rota da API: confere o token e traduz erros de validação em 400. */
@@ -20,6 +20,11 @@ export function rotaApi<A extends unknown[]>(fn: (req: Request, ...args: A) => P
 /** Rotas do orquestrador do time de agentes: só aceitam o AGENTES_API_TOKEN. */
 export function rotaAgentes<A extends unknown[]>(fn: (req: Request, ...args: A) => Promise<unknown>) {
   return rotaApi(fn, tokenAgentesValido);
+}
+
+/** Consulta das tarefas pelos agentes (Claude Code na VPS): só leitura, com o token de consulta. */
+export function rotaConsulta<A extends unknown[]>(fn: (req: Request, ...args: A) => Promise<unknown>) {
+  return rotaApi(fn, tokenConsultaValido);
 }
 
 /** Devolve o arquivo de um anexo. ?baixar=1 força o download; sem ele, abre no navegador. */
