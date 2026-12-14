@@ -203,6 +203,15 @@ export const STATUS_ATUALIZACAO: Record<string, { nome: string; cor: string }> =
   desfeita: { nome: "Desfeita", cor: "mute" },
 };
 
+// Teste automático em produção (14/12), por tarefa. "pulado" (tarefas de antes do teste existir) não aparece.
+export const TESTE_PRODUCAO: Record<string, { nome: string; cor: string }> = {
+  esperando: { nome: "⏳ Teste em produção em breve", cor: "mute" },
+  testando: { nome: "🧪 Testando em produção", cor: "ok" },
+  passou: { nome: "✅ Passou em produção", cor: "done" },
+  falhou: { nome: "❌ Falhou em produção", cor: "late" },
+  nao_testou: { nome: "⚠️ Robô não testou", cor: "warn" },
+};
+
 export const NOMES_AGENTES: Record<string, string> = {
   orquestrador: "Orquestrador",
   backend: "Backend",

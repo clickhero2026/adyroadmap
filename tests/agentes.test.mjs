@@ -524,6 +524,86 @@ test("teste automático: o Rafael pode aprovar sem esperar o agente, e o registr
   await rejeita(d.etapaPeloAgente(id, { etapa: "em_homologacao" }), /./);
 });
 
+// ---------- Teste automático em produção (14/12) ----------
+
+async function publicadaNoPacote(n) {
+  const id = await naHomologacao(n);
+  await d.mandarParaAtualizacao(id, "Rafael");
+  await d.montarAtualizacaoAgora();
+  const aid = (await d.painelDaAtualizacao()).aberta.id;
+  await d.resultadoDaAtualizacao(aid, { status: "montando" });
+  await d.resultadoDaAtualizacao(aid, { status: "pronta", link: `https://github.com/o/r/pull/${n + 1000}` });
+  await d.aprovarAtualizacao(aid, "Rafael", SP("2026-12-09T10:00:00"));
+  await d.resultadoDaAtualizacao(aid, { status: "publicada" });
+  return { id, aid };
+}
+// Simula a espera da publicação em produção.
+const passouEspera = (id) => sql`UPDATE tarefas SET teste_producao_em = now() - interval '20 minutes' WHERE id = ${id}`;
+
+test("teste em produção: depois da publicação e da espera, o testador pega a tarefa; o resultado vai para o histórico", async () => {
+  await limparAtualizacoes();
+  await sql`UPDATE tarefas SET teste_producao = 'pulado' WHERE teste_producao IS NOT NULL`;
+  const { id, aid } = await publicadaNoPacote(131);
+  let t = await d.buscarTarefa(id);
+  assert.equal(t.etapa_agente, "conferir_producao");
+  assert.equal(t.teste_producao, "esperando");
+  assert.equal(await d.proximoTesteProducao(), null, "espera a produção publicar");
+  await passouEspera(id);
+  assert.equal((await d.proximoTesteProducao()).id, id);
+
+  // Time pausado: não testa.
+  await d.pausarAgentes(true);
+  assert.equal(await d.proximoTesteProducao(), null);
+  await d.pausarAgentes(false);
+
+  await rejeita(d.resultadoTesteProducao(id, { resultado: "passou", texto: "ok" }), /não está em teste/);
+  await d.resultadoTesteProducao(id, { resultado: "testando" });
+  assert.equal(await d.proximoTesteProducao(), null, "testando: não pega de novo");
+  await rejeita(d.resultadoTesteProducao(id, { resultado: "passou" }), /relatório/);
+  await rejeita(d.resultadoTesteProducao(id, { resultado: "talvez", texto: "x" }), /inválido/);
+  await d.resultadoTesteProducao(id, { resultado: "passou", texto: "🧪 Passou em produção" });
+  t = await d.buscarTarefa(id);
+  assert.equal(t.teste_producao, "passou");
+  assert.equal(t.etapa_agente, "conferir_producao", "quem confirma é o Rafael");
+  const ultimo = (await d.listarEventos(id)).at(-1);
+  assert.equal(ultimo.autor, "testador");
+  assert.match(ultimo.texto, /Passou em produção/);
+  assert.equal(await d.proximoAvisoProducao(), null, "passou não avisa no WhatsApp");
+  const recente = (await d.painelDaAtualizacao()).recentes.find((r) => r.id === aid);
+  assert.equal(recente.tarefas[0].teste_producao, "passou");
+  await d.confirmarProducao(id, "Rafael");
+});
+
+test("teste em produção: falha gera um aviso só no WhatsApp; desfeita cancela o teste", async () => {
+  await limparAtualizacoes();
+  await sql`UPDATE tarefas SET teste_producao = 'pulado' WHERE teste_producao IS NOT NULL`;
+  await sql`UPDATE whatsapp SET demandas_grupo_id = 'grupo-demandas@g.us' WHERE id = 1`;
+  const { id, aid } = await publicadaNoPacote(141);
+  await passouEspera(id);
+  await d.resultadoTesteProducao(id, { resultado: "testando" });
+  await d.resultadoTesteProducao(id, { resultado: "falhou", texto: "❌ Botão não abre" });
+  assert.equal((await d.buscarTarefa(id)).teste_producao, "falhou");
+  const aviso = await d.proximoAvisoProducao();
+  assert.deepEqual(aviso.ids, [id]);
+  assert.equal(aviso.grupoId, "grupo-demandas@g.us");
+  assert.match(aviso.texto, /achou problema[\s\S]*Desfazer/);
+  await d.marcarAvisoProducao(aviso.ids, true);
+  assert.equal(await d.proximoAvisoProducao(), null, "avisa uma vez só");
+
+  // Urgente que entra em produção e é desfeito no meio do teste: o resultado atrasado é recusado.
+  const outra = await publicadaNoPacote(151);
+  await passouEspera(outra.id);
+  await d.resultadoTesteProducao(outra.id, { resultado: "testando" });
+  await d.desfazerAtualizacao(outra.aid);
+  assert.equal(await d.proximoTesteProducao(), null, "atualização sendo desfeita: não testa");
+  await d.resultadoDaAtualizacao(outra.aid, { status: "desfeita", link: "https://github.com/o/r/pull/999" });
+  const t = await d.buscarTarefa(outra.id);
+  assert.equal(t.etapa_agente, "em_homologacao");
+  assert.equal(t.teste_producao, null);
+  await rejeita(d.resultadoTesteProducao(outra.id, { resultado: "passou", texto: "ok" }), /não está em teste/);
+  assert.ok(aid);
+});
+
 // ---------- Subtarefas e consulta pelos agentes (11/12) ----------
 
 async function maeAprovada(campos = {}) {

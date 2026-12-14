@@ -149,6 +149,15 @@ const CHAMADA: Record<string, string> = {
   bloqueado: "Os agentes precisam de você. A pergunta está no fim do histórico; responda logo abaixo dela.",
 };
 
+// Teste automático em produção (14/12): o que o robô está fazendo ou achou.
+const TESTE_PRODUCAO_TEXTO: Record<string, string> = {
+  esperando: "⏳ Daqui a pouco um agente testa esta mudança no app de produção, com a conta de teste, só olhando (não publica, não anuncia, não cobra). O relatório e os prints aparecem no histórico.",
+  testando: "🧪 Um agente está testando esta mudança no app de produção agora. O relatório e os prints aparecem no histórico.",
+  passou: "✅ O teste automático em produção passou. Confira os prints no histórico e, se estiver certo, confirme.",
+  falhou: "❌ O teste automático em produção achou problema. Veja o relatório no histórico. Se for grave, use Desfazer na tela Time; se não, peça ajuste.",
+  nao_testou: "⚠️ O robô não conseguiu testar em produção desta vez (o motivo está no histórico). Confira você mesmo.",
+};
+
 function Decisao({ t, voltar }: { t: Tarefa; voltar: string }) {
   const bloqueado = t.etapa_agente === "bloqueado";
   return (
@@ -161,6 +170,9 @@ function Decisao({ t, voltar }: { t: Tarefa; voltar: string }) {
         <div>
           <h3>Sua vez</h3>
           <p className="small muted">{CHAMADA[t.etapa_agente!]}</p>
+          {t.etapa_agente === "conferir_producao" && t.teste_producao && TESTE_PRODUCAO_TEXTO[t.teste_producao] && (
+            <p className="small">{TESTE_PRODUCAO_TEXTO[t.teste_producao]}</p>
+          )}
         </div>
       </div>
       {(t.etapa_agente === "pronto_validar" || t.etapa_agente === "pronto_producao") && t.link && (

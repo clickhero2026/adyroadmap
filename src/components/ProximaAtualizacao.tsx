@@ -5,7 +5,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { PainelAtualizacao, TarefaDaAtualizacao, TarefaDoTime } from "@/lib/dados";
-import { STATUS_ATUALIZACAO, dataHoraBR, janelaBR, proximaJanela } from "@/lib/rotulos";
+import { STATUS_ATUALIZACAO, TESTE_PRODUCAO, dataHoraBR, janelaBR, proximaJanela } from "@/lib/rotulos";
 import { TextoFormatado } from "@/components/TextoFormatado";
 import { Recolhivel } from "@/components/Recolhivel";
 import {
@@ -16,16 +16,34 @@ import {
   acaoMontarAtualizacao,
 } from "@/app/app/actions";
 
+function SeloTeste({ t }: { t: { teste_producao: string | null } }) {
+  const s = t.teste_producao ? TESTE_PRODUCAO[t.teste_producao] : null;
+  return s ? <span className={`badge ${s.cor}`}>{s.nome}</span> : null;
+}
+
 function ListaTarefas({ tarefas }: { tarefas: TarefaDaAtualizacao[] }) {
   return (
     <ul className="atu-lista">
       {tarefas.map((t) => (
         <li key={t.id}>
-          <Link href={`/app/tarefas/${t.id}?voltar=/app/time`}>{t.titulo}</Link>
+          <Link href={`/app/tarefas/${t.id}?voltar=/app/time`}>{t.titulo}</Link> <SeloTeste t={t} />
         </li>
       ))}
     </ul>
   );
+}
+
+/** "teste em produção: 12 de 13 passaram, 1 falhou" (só tarefas testadas ou na vez do teste). */
+function resumoTeste(tarefas: TarefaDaAtualizacao[]) {
+  const com = tarefas.filter((t) => t.teste_producao && t.teste_producao !== "pulado");
+  if (!com.length) return null;
+  const conta = (s: string) => com.filter((t) => t.teste_producao === s).length;
+  const pendentes = conta("esperando") + conta("testando");
+  const partes = [`${conta("passou")} de ${com.length} passaram`];
+  if (conta("falhou")) partes.push(n(conta("falhou"), "falhou", "falharam"));
+  if (conta("nao_testou")) partes.push(`${conta("nao_testou")} sem teste`);
+  if (pendentes) partes.push(`${pendentes} em teste`);
+  return { texto: `teste em produção: ${partes.join(", ")}`, falhou: conta("falhou") > 0 };
 }
 
 function Oculto({ id }: { id: number }) {
@@ -49,6 +67,12 @@ function Botao({ id, acao, children, primario }: { id: number; acao: (f: FormDat
 }
 
 const n = (q: number, um: string, varios: string) => `${q} ${q === 1 ? um : varios}`;
+
+function ResumoTeste({ tarefas }: { tarefas: TarefaDaAtualizacao[] }) {
+  const r = resumoTeste(tarefas);
+  if (!r) return null;
+  return <span className={r.falhou ? "atu-teste-falhou" : "muted"}> · {r.falhou ? "❌" : "🧪"} {r.texto}</span>;
+}
 
 export function ProximaAtualizacao({ p, conferir }: { p: PainelAtualizacao; conferir: TarefaDoTime[] }) {
   const a = p.aberta;
@@ -163,8 +187,8 @@ export function ProximaAtualizacao({ p, conferir }: { p: PainelAtualizacao; conf
               {conferir.map((t) => (
                 <li key={t.id}>
                   <label className="atu-check">
-                    <input type="checkbox" name="tarefa" value={t.id} defaultChecked />
-                    <Link href={`/app/tarefas/${t.id}?voltar=/app/time`}>{t.titulo}</Link>
+                    <input type="checkbox" name="tarefa" value={t.id} defaultChecked={t.teste_producao !== "falhou"} />
+                    <Link href={`/app/tarefas/${t.id}?voltar=/app/time`}>{t.titulo}</Link> <SeloTeste t={t} />
                   </label>
                 </li>
               ))}
@@ -188,6 +212,7 @@ export function ProximaAtualizacao({ p, conferir }: { p: PainelAtualizacao; conf
               <span className={`badge ${STATUS_ATUALIZACAO[r.status].cor}`}>{STATUS_ATUALIZACAO[r.status].nome}</span>{" "}
               {r.publicada_em ? `em ${dataHoraBR(r.publicada_em)} · ` : ""}
               {r.tarefas.length ? n(r.tarefas.length, "tarefa", "tarefas") : "sem tarefas"}
+              <ResumoTeste tarefas={r.tarefas} />
               {r.link && (
                 <>
                   {" "}
