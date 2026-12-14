@@ -54,17 +54,20 @@ test("fluxo completo: envio, spec, aprovação, código, PR e conclusão", async
   assert.ok((await d.filaDosAgentes()).tarefas.some((x) => x.id === id));
 
   await d.etapaPeloAgente(id, { etapa: "spec", agente: "orquestrador" });
+  t = await d.buscarTarefa(id);
+  assert.equal(t.status, "fazendo", "começou a spec: já conta como Fazendo");
+  assert.ok(t.iniciada_em, "data de início preenchida ao começar a spec");
   // Sem aprovação, o agente não passa para o código.
   await rejeita(d.etapaPeloAgente(id, { etapa: "codando" }), /não foi aprovada/);
   await d.etapaPeloAgente(id, { etapa: "aguardando_ok", texto: "## Spec\n- passo 1" });
   assert.ok(!(await d.filaDosAgentes()).tarefas.some((x) => x.id === id), "esperando o Rafael sai da fila");
+  assert.equal((await d.buscarTarefa(id)).status, "fazendo", "spec esperando aprovação continua Fazendo");
   await rejeita(d.etapaPeloAgente(id, { etapa: "codando" }), /esperando o Rafael/);
 
   await d.aprovarSpec(id, "Rafael");
   t = await d.buscarTarefa(id);
   assert.equal(t.etapa_agente, "aprovada");
   assert.equal(t.status, "fazendo");
-  assert.ok(t.iniciada_em, "data de início preenchida");
 
   await d.etapaPeloAgente(id, { etapa: "codando", agente: "backend" });
   await d.etapaPeloAgente(id, { etapa: "em_revisao", agente: "revisor" });

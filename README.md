@@ -102,7 +102,7 @@ O painel é a tela do time de agentes (Claude Code na VPS). O fluxo:
 
 **Urgente: enviar agora** (na tarefa) mantém o caminho de uma tarefa só: um agente abre o PR para a `dev` só com ela e o Rafael faz o merge.
 
-A etapa do agente fica separada do status, e só estas etapas mexem no status: Spec aprovada, Programando, Em revisão e Ajuste pedido levam para Fazendo; PR pronto para validar leva para Em validação; Precisa de você leva para Bloqueada.
+A etapa do agente fica separada do status, e só estas etapas mexem no status: Escrevendo a spec, Spec para aprovar, Spec aprovada, Programando, Em revisão e Ajuste pedido levam para Fazendo; PR pronto para validar leva para Em validação; Precisa de você leva para Bloqueada.
 A tela **Time** mostra os agentes, o que espera o Rafael e o botão de pausa. Se o orquestrador informar um erro (por exemplo, token do GitHub recusado), aparece uma faixa vermelha no topo de todas as telas.
 
 Rotas do orquestrador, com `Authorization: Bearer $AGENTES_API_TOKEN` (o `API_TOKEN` não vale aqui, e este token não vale nas outras rotas):
