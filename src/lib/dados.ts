@@ -512,7 +512,10 @@ export async function registrarEvento(
 }
 
 // Status do roadmap que acompanha cada etapa. Etapas sem entrada não mexem no status.
+// 14/12 (Rafael): conta como Fazendo desde que o agente começa a spec (na fila ainda é A fazer).
 const STATUS_DA_ETAPA: Partial<Record<EtapaAgente, StatusTarefa>> = {
+  spec: "fazendo",
+  aguardando_ok: "fazendo",
   aprovada: "fazendo",
   codando: "fazendo",
   em_revisao: "fazendo",

@@ -169,6 +169,13 @@
       "when": 1797259537435,
       "tag": "0023_teste_producao",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797267964000,
+      "tag": "0024_status_fazendo_spec",
+      "breakpoints": true
     }
   ]
 }
