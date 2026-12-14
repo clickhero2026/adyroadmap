@@ -69,7 +69,11 @@ export type Tarefa = {
   atualizacao_id: number | null;
   tarefa_mae_id: number | null;
   espera_tarefa_id: number | null;
+  teste_producao: TesteProducao | null;
 };
+
+/** Teste automático em produção (14/12): ver proximoTesteProducao. */
+export type TesteProducao = "esperando" | "testando" | "passou" | "falhou" | "nao_testou" | "pulado";
 
 export async function listarAreas() {
   return db()<Area[]>`SELECT v.*, a.icone FROM v_areas v JOIN areas a USING (id) ORDER BY v.ordem, v.nome`;
@@ -101,7 +105,7 @@ export async function buscarObjetivo(id: number) {
 // Colunas novas (descrição e etapa dos agentes) vêm da tabela; a view v_tarefas guarda as colunas de quando foi criada.
 const camposTarefa = () => db()`t.id, t.objetivo_id, o.nome AS objetivo_nome, t.titulo, t.status, t.peso, t.responsavel,
            t.prazo, t.iniciada_em, t.concluida_em, t.link, t.situacao, t.sem_prazo, tt.descricao, tt.etapa_agente, tt.agente, tt.atualizacao_id,
-           tt.tarefa_mae_id, tt.espera_tarefa_id`;
+           tt.tarefa_mae_id, tt.espera_tarefa_id, tt.teste_producao`;
 
 export async function listarTarefas(filtro: { objetivoId?: number } = {}) {
   const sql = db();
@@ -534,6 +538,13 @@ async function mudarEtapa(t: Tarefa, etapa: EtapaAgente | null, extra: { agente?
   // Passa por atualizarTarefa para valer a mesma regra de prazo e de datas de início/conclusão.
   if (status && status !== t.status) await atualizarTarefa(t.id, { status });
   const v: Record<string, unknown> = { etapa_agente: etapa };
+  // Entrou em produção agora: o agente testador roda o roteiro no app de produção (ver proximoTesteProducao).
+  if (etapa === "conferir_producao" && t.etapa_agente !== "conferir_producao") {
+    Object.assign(v, { teste_producao: "esperando", teste_producao_em: db()`now()`, teste_producao_aviso: null });
+  } else if (t.etapa_agente === "conferir_producao" && etapa !== "conferir_producao") {
+    // Saiu de produção (desfeita, ajuste): teste em andamento ou aviso pendente não valem mais.
+    Object.assign(v, { teste_producao: null, teste_producao_em: null, teste_producao_aviso: null });
+  }
   if (extra.agente !== undefined) v.agente = extra.agente;
   if (extra.link !== undefined) v.link = extra.link;
   const sql = db();
@@ -751,7 +762,14 @@ export type Atualizacao = {
   atualizada_em: string;
 };
 
-export type TarefaDaAtualizacao = { id: number; titulo: string; etapa_agente: EtapaAgente | null; link: string | null; status: StatusTarefa };
+export type TarefaDaAtualizacao = {
+  id: number;
+  titulo: string;
+  etapa_agente: EtapaAgente | null;
+  link: string | null;
+  status: StatusTarefa;
+  teste_producao: TesteProducao | null;
+};
 
 const ABERTAS: StatusAtualizacao[] = ["montar", "montando", "pronta", "aprovada", "travada"];
 // Um agente montando há mais tempo que isso morreu no meio (VPS reiniciou): monta de novo.
@@ -781,13 +799,13 @@ async function mudarAtualizacao(id: number, v: Partial<Record<keyof Atualizacao,
 
 async function tarefasDaAtualizacao(id: number) {
   return db()<TarefaDaAtualizacao[]>`
-    SELECT id, titulo, etapa_agente, link, status FROM tarefas WHERE atualizacao_id = ${id} ORDER BY id`;
+    SELECT id, titulo, etapa_agente, link, status, teste_producao FROM tarefas WHERE atualizacao_id = ${id} ORDER BY id`;
 }
 
 /** Tarefas aprovadas que ainda não entraram em nenhum pacote. */
 async function tarefasEsperando() {
   return db()<TarefaDaAtualizacao[]>`
-    SELECT id, titulo, etapa_agente, link, status FROM tarefas
+    SELECT id, titulo, etapa_agente, link, status, teste_producao FROM tarefas
     WHERE etapa_agente = 'na_atualizacao' AND atualizacao_id IS NULL ORDER BY id`;
 }
 
@@ -1099,6 +1117,95 @@ export async function etapaPeloAgente(id: number, d: DadosEtapaAgente) {
   await mudarEtapa(t, etapa, { agente, link: novoLink });
   const txt = texto(d.texto, 20000);
   if (txt) await registrarEvento(id, d.autor ?? agente ?? "orquestrador", "registro", txt);
+}
+
+// ---------- Teste automático em produção (14/12, Rafael) ----------
+// Depois que a mudança sobe (pacote de terça/sexta ou urgente), a tarefa fica em conferir_producao com
+// teste_producao = "esperando". Passada a espera da publicação, o orquestrador pega uma por vez
+// (GET /api/agentes/teste-producao), o agente testador roda o roteiro no app de produção só olhando e navegando,
+// com uma conta de teste própria, e devolve o resultado (PATCH /api/agentes/tarefas/:id/teste-producao).
+// A tarefa continua em conferir_producao: quem confirma é o Rafael. Falha gera um aviso no WhatsApp; nada é desfeito sozinho.
+
+// A produção leva alguns minutos para publicar depois do merge.
+export const ESPERA_TESTE_PRODUCAO_MIN = 15;
+// Testando há mais tempo que isso: o agente morreu no meio (VPS reiniciou). Testa de novo.
+const TESTE_PRODUCAO_MAX_MIN = 120;
+// Falha com outras tarefas ainda em teste: espera juntar num aviso só, até este limite.
+const AVISO_PRODUCAO_ESPERA_MAX_MIN = 90;
+const RESULTADOS_TESTE_PRODUCAO = new Set(["testando", "passou", "falhou", "nao_testou"]);
+
+/** Próxima tarefa para testar em produção, com histórico e anexos (o roteiro está nele), ou null. */
+export async function proximoTesteProducao(): Promise<TarefaFila | null> {
+  if ((await estadoAgentes()).pausado) return null;
+  const sql = db();
+  const [t] = await sql<{ id: number }[]>`
+    SELECT tt.id FROM tarefas tt LEFT JOIN atualizacoes a ON a.id = tt.atualizacao_id
+    WHERE tt.etapa_agente = 'conferir_producao'
+      AND (a.id IS NULL OR a.status = 'publicada')
+      AND ((tt.teste_producao = 'esperando' AND tt.teste_producao_em <= now() - make_interval(mins => ${ESPERA_TESTE_PRODUCAO_MIN}))
+        OR (tt.teste_producao = 'testando' AND tt.teste_producao_em <= now() - make_interval(mins => ${TESTE_PRODUCAO_MAX_MIN})))
+    ORDER BY tt.teste_producao_em, tt.id LIMIT 1`;
+  if (!t) return null;
+  return { ...(await tarefaComAgentes(t.id)), eventos: await listarEventos(t.id), anexos: await listarAnexos(t.id) };
+}
+
+export type DadosTesteProducao = { resultado?: unknown; texto?: unknown; autor?: unknown };
+
+/** O orquestrador avisa que começou ({ resultado: "testando" }) e depois devolve passou, falhou ou nao_testou com o relatório. */
+export async function resultadoTesteProducao(id: number, d: DadosTesteProducao) {
+  const t = await tarefaComAgentes(id);
+  const resultado = String(d.resultado ?? "");
+  if (!RESULTADOS_TESTE_PRODUCAO.has(resultado)) throw new ErroValidacao("Resultado inválido (testando, passou, falhou ou nao_testou)");
+  const sql = db();
+  if (resultado === "testando") {
+    if (t.etapa_agente !== "conferir_producao" || !["esperando", "testando"].includes(t.teste_producao ?? "")) {
+      throw new ErroValidacao("A tarefa não está esperando o teste em produção");
+    }
+    await sql`UPDATE tarefas SET teste_producao = 'testando', teste_producao_em = now() WHERE id = ${id}`;
+    return;
+  }
+  // A tarefa saiu de produção no meio do teste (ex.: atualização desfeita): o resultado não vale mais.
+  if (t.teste_producao !== "testando") throw new ErroValidacao("A tarefa não está em teste em produção");
+  const txt = texto(d.texto, 20000);
+  if (!txt) throw new ErroValidacao("Escreva o relatório do teste");
+  await sql`UPDATE tarefas SET teste_producao = ${resultado}, teste_producao_em = now(),
+    teste_producao_aviso = ${resultado === "falhou" ? "pendente" : null} WHERE id = ${id}`;
+  await registrarEvento(id, texto(d.autor, 60) ?? "testador", "registro", txt);
+}
+
+export type AvisoProducao = { ids: number[]; grupoId: string; texto: string };
+
+/**
+ * Aviso de falha no teste em produção para o grupo de demandas do WhatsApp (o do Rafael).
+ * Junta as falhas do mesmo pacote numa mensagem: espera as outras tarefas terminarem o teste (até um limite).
+ */
+export async function proximoAvisoProducao(): Promise<AvisoProducao | null> {
+  const sql = db();
+  const falhas = await sql<{ id: number; titulo: string; espera: boolean }[]>`
+    SELECT id, titulo, teste_producao_em <= now() - make_interval(mins => ${AVISO_PRODUCAO_ESPERA_MAX_MIN}) AS espera
+    FROM tarefas WHERE teste_producao_aviso = 'pendente' ORDER BY id`;
+  if (!falhas.length) return null;
+  const [cfg] = await sql<{ grupo: string | null }[]>`SELECT COALESCE(demandas_grupo_id, grupo_id) AS grupo FROM whatsapp WHERE id = 1`;
+  if (!cfg?.grupo) return null;
+  const [emTeste] = await sql<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM tarefas
+    WHERE etapa_agente = 'conferir_producao' AND teste_producao IN ('esperando', 'testando')`;
+  if (emTeste.n > 0 && !falhas.some((f) => f.espera)) return null;
+  const base = (process.env.APP_URL || "https://roadmap.useady.com.br").replace(/\/$/, "");
+  const linhas = falhas.map((f) => `• ${f.titulo}\n${base}/app/tarefas/${f.id}`).join("\n\n");
+  const uma = falhas.length === 1;
+  const texto =
+    `⚠️ *Teste em produção achou problema* ${uma ? "nesta tarefa" : `em ${falhas.length} tarefas`}:\n\n${linhas}\n\n` +
+    `Os prints e o que deu errado estão ${uma ? "na tarefa" : "em cada tarefa"}. Nada foi desfeito sozinho: ` +
+    `se for grave, use *Desfazer* na tela Time; se não, peça ajuste na tarefa.`;
+  return { ids: falhas.map((f) => f.id), grupoId: cfg.grupo, texto };
+}
+
+export async function marcarAvisoProducao(ids: number[], ok: boolean) {
+  if (!ids.length) return;
+  const sql = db();
+  await sql`UPDATE tarefas SET teste_producao_aviso = ${ok ? "enviado" : "falhou"}
+    WHERE id IN ${sql(ids)} AND teste_producao_aviso = 'pendente'`;
 }
 
 // ---------- Subtarefas e consulta pelos agentes (11/12, Rafael) ----------

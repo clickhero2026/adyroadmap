@@ -537,6 +537,37 @@ async function enviarReunioes() {
   });
 }
 
+// ---------- teste automático em produção ----------
+
+/** A cada minuto: falha no teste em produção vira um aviso no grupo de demandas (o do Rafael). */
+async function avisarProducao() {
+  const s = sock;
+  if (!s || !s.user) return;
+  const r = await fetch(`http://127.0.0.1:${PORTA_APP}/api/interno/aviso-producao`, {
+    method: "POST",
+    headers: { "x-interno": TOKEN, "content-type": "application/json" },
+    body: "{}",
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!r.ok) throw new Error(`app respondeu ${r.status} ao aviso de produção`);
+  const { envio } = await r.json();
+  if (!envio || sock !== s) return;
+  let ok = true;
+  try {
+    const enviada = await s.sendMessage(envio.grupoId, { text: envio.texto });
+    if (enviada?.key?.id) enviadasPeloRobo.add(enviada.key.id);
+    log("aviso de teste em produção enviado", envio.ids.join(","));
+  } catch (e) {
+    ok = false;
+    log("falha ao avisar o teste em produção:", e.message);
+  }
+  await fetch(`http://127.0.0.1:${PORTA_APP}/api/interno/aviso-producao`, {
+    method: "POST",
+    headers: { "x-interno": TOKEN, "content-type": "application/json" },
+    body: JSON.stringify({ ids: envio.ids, ok }),
+  });
+}
+
 // ---------- comandos da tela ----------
 
 const COMANDOS = {
@@ -595,6 +626,14 @@ setInterval(() => {
   avisarDecisoes()
     .catch((e) => log("erro no aviso de decisão:", e.message))
     .finally(() => (decisoesRodando = false));
+}, 60 * 1000);
+let producaoRodando = false;
+setInterval(() => {
+  if (producaoRodando) return;
+  producaoRodando = true;
+  avisarProducao()
+    .catch((e) => log("erro no aviso de produção:", e.message))
+    .finally(() => (producaoRodando = false));
 }, 60 * 1000);
 setInterval(() => sql`DELETE FROM whatsapp_recebidas WHERE recebida_em < now() - interval '7 days'`.catch(() => {}), 6 * 3600 * 1000);
 setTimeout(() => talvezEnviar().catch(() => {}), 60 * 1000);

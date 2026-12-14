@@ -96,6 +96,12 @@ export const tarefas = pgTable("tarefas", {
   tarefaMaeId: integer("tarefa_mae_id").references((): AnyPgColumn => tarefas.id, { onDelete: "set null" }),
   // Parte que depende da anterior: fica fora da fila dos agentes até essa tarefa entrar na homologação.
   esperaTarefaId: integer("espera_tarefa_id").references((): AnyPgColumn => tarefas.id, { onDelete: "set null" }),
+  // Teste automático em produção (14/12): esperando | testando | passou | falhou | nao_testou | pulado.
+  // Nasce "esperando" quando a tarefa entra em conferir_producao; o agente testador só olha e navega.
+  testeProducao: text("teste_producao"),
+  testeProducaoEm: timestamp("teste_producao_em", { withTimezone: true }),
+  // Aviso de falha no WhatsApp (grupo de demandas): pendente | enviado | falhou.
+  testeProducaoAviso: text("teste_producao_aviso"),
   criadaEm: timestamp("criada_em", { withTimezone: true }).notNull().defaultNow(),
 });
 

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { exigirAdmin } from "@/lib/auth";
 import { painelDaAtualizacao, painelDoTime, type TarefaDoTime } from "@/lib/dados";
-import { ETAPAS_AGENTE, FLUXO_AGENTES, NOMES_AGENTES, colunaDoFluxo, dataBR, dataHoraBR, haQuantoTempo, hojeSP } from "@/lib/rotulos";
+import { ETAPAS_AGENTE, FLUXO_AGENTES, NOMES_AGENTES, TESTE_PRODUCAO, colunaDoFluxo, dataBR, dataHoraBR, haQuantoTempo, hojeSP } from "@/lib/rotulos";
 import { AtualizarSozinho } from "@/components/AtualizarSozinho";
 import { ProximaAtualizacao } from "@/components/ProximaAtualizacao";
 import { acaoPausarAgentes } from "../actions";
@@ -36,6 +36,9 @@ function Cartao({ t, humano }: { t: TarefaDoTime; humano: boolean }) {
           {t.etapa_agente === "ajuste" && <span className="badge warn">Ajuste pedido</span>}
           {t.etapa_agente === "aprovada" && <span className="badge ok">Spec aprovada</span>}
           {t.etapa_agente === "testando_hmg" && <span className="badge ok">🧪 Agente testando</span>}
+          {t.etapa_agente === "conferir_producao" && t.teste_producao && TESTE_PRODUCAO[t.teste_producao] && (
+            <span className={`badge ${TESTE_PRODUCAO[t.teste_producao].cor}`}>{TESTE_PRODUCAO[t.teste_producao].nome}</span>
+          )}
           {t.agente && (
             <span className="kcard-agente">
               {ICONE_AGENTE[t.agente] ?? "🤖"} {NOMES_AGENTES[t.agente] ?? t.agente}
