@@ -604,6 +604,27 @@ test("teste em produção: falha gera um aviso só no WhatsApp; desfeita cancela
   assert.ok(aid);
 });
 
+test("teste em produção: o Rafael pede o teste das tarefas que já esperavam (puladas) e entra na vez na hora", async () => {
+  await limparAtualizacoes();
+  await sql`UPDATE tarefas SET teste_producao = 'pulado' WHERE teste_producao IS NOT NULL`;
+  const { id } = await publicadaNoPacote(161);
+  await sql`UPDATE tarefas SET teste_producao = 'pulado' WHERE id = ${id}`;
+  assert.equal(await d.proximoTesteProducao(), null, "pulada não é testada sozinha");
+  await rejeita(d.pedirTesteProducao([], "Rafael"), /Marque/);
+  await d.pedirTesteProducao([id], "Rafael");
+  assert.equal((await d.buscarTarefa(id)).teste_producao, "esperando");
+  assert.equal((await d.proximoTesteProducao()).id, id, "sem esperar a publicação");
+  assert.match((await d.listarEventos(id)).at(-1).texto, /Pediu o teste automático em produção/);
+  // Já na fila: pedir de novo não duplica o registro.
+  const antes = (await d.listarEventos(id)).length;
+  await d.pedirTesteProducao([id], "Rafael");
+  assert.equal((await d.listarEventos(id)).length, antes);
+  // Fora da conferência em produção, recusa.
+  await d.confirmarProducao(id, "Rafael");
+  const outra = await naHomologacao(162);
+  await rejeita(d.pedirTesteProducao([outra], "Rafael"), /não está esperando conferência/);
+});
+
 // ---------- Subtarefas e consulta pelos agentes (11/12) ----------
 
 async function maeAprovada(campos = {}) {

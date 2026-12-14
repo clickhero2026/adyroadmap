@@ -14,7 +14,11 @@ import {
   acaoConfirmarVarias,
   acaoDesfazerAtualizacao,
   acaoMontarAtualizacao,
+  acaoTestarProducaoVarias,
 } from "@/app/app/actions";
+
+// Tarefas que o robô ainda não testou nesta subida (ou que dá para testar de novo).
+const SEM_TESTE = new Set(["", "pulado", "nao_testou", "falhou", "passou"]);
 
 function SeloTeste({ t }: { t: { teste_producao: string | null } }) {
   const s = t.teste_producao ? TESTE_PRODUCAO[t.teste_producao] : null;
@@ -197,6 +201,15 @@ export function ProximaAtualizacao({ p, conferir }: { p: PainelAtualizacao; conf
               <button className="primario" type="submit" formAction={acaoConfirmarVarias}>
                 ✅ Confirmar e concluir as marcadas
               </button>
+              {conferir.some((t) => SEM_TESTE.has(t.teste_producao ?? "")) && (
+                <button
+                  type="submit"
+                  formAction={acaoTestarProducaoVarias}
+                  title="O robô testa as marcadas no app de produção, só olhando. As que já estão em teste ficam como estão."
+                >
+                  🧪 Testar em produção as marcadas
+                </button>
+              )}
               <span className="small muted">Se alguma deu problema, desmarque e peça ajuste dentro da tarefa.</span>
             </div>
           </form>

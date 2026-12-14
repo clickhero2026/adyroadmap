@@ -30,6 +30,7 @@ import {
   cancelarAprovacaoAtualizacao,
   desfazerAtualizacao,
   confirmarVariasProducao,
+  pedirTesteProducao,
   confirmarProducao,
   anexarNaTarefa,
   criarTarefaComAnexos,
@@ -179,6 +180,15 @@ export async function acaoDesfazerAtualizacao(form: FormData) {
 export async function acaoConfirmarVarias(form: FormData) {
   const ids = form.getAll("tarefa").map(Number).filter((n) => Number.isInteger(n) && n > 0);
   await naAtualizacao(form, (_id, autor) => confirmarVariasProducao(ids, autor));
+}
+
+export async function acaoTestarProducaoVarias(form: FormData) {
+  const ids = form.getAll("tarefa").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  await naAtualizacao(form, (_id, autor) => pedirTesteProducao(ids, autor));
+}
+
+export async function acaoTestarProducao(form: FormData) {
+  await naTarefa(form, (id, autor) => pedirTesteProducao([id], autor));
 }
 
 export async function acaoConfirmarProducao(form: FormData) {
