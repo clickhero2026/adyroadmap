@@ -28,6 +28,7 @@ import {
   acaoMandarAtualizacao,
   acaoTirarDaAtualizacao,
   acaoConfirmarProducao,
+  acaoTestarProducao,
   acaoPedirAjuste,
   acaoTirarAgentes,
 } from "@/app/app/actions";
@@ -196,6 +197,11 @@ function Decisao({ t, voltar }: { t: Tarefa; voltar: string }) {
         {t.etapa_agente === "conferir_producao" && (
           <button className="primario" type="submit" formAction={acaoConfirmarProducao}>
             ✅ Confirmar e concluir
+          </button>
+        )}
+        {t.etapa_agente === "conferir_producao" && !["esperando", "testando"].includes(t.teste_producao ?? "") && (
+          <button type="submit" formAction={acaoTestarProducao} title="Um agente testa esta mudança no app de produção, só olhando.">
+            🧪 {t.teste_producao && t.teste_producao !== "pulado" ? "Testar em produção de novo" : "Testar em produção"}
           </button>
         )}
         {(t.etapa_agente === "em_homologacao" || t.etapa_agente === "pronto_validar") && (

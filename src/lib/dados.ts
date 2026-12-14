@@ -1173,6 +1173,23 @@ export async function resultadoTesteProducao(id: number, d: DadosTesteProducao) 
   await registrarEvento(id, texto(d.autor, 60) ?? "testador", "registro", txt);
 }
 
+/**
+ * Rafael pede o teste em produção de tarefas que já estão esperando a conferência (ex.: as de antes do teste
+ * existir, ou repetir um teste). Entram na vez do testador na hora, sem a espera da publicação.
+ */
+export async function pedirTesteProducao(ids: number[], autor: string) {
+  if (!ids.length) throw new ErroValidacao("Marque as tarefas que o robô deve testar");
+  const sql = db();
+  for (const id of ids) {
+    const t = await tarefaComAgentes(id);
+    if (t.etapa_agente !== "conferir_producao") throw new ErroValidacao(`A tarefa "${t.titulo}" não está esperando conferência em produção`);
+    if (t.teste_producao === "esperando" || t.teste_producao === "testando") continue;
+    await sql`UPDATE tarefas SET teste_producao = 'esperando', teste_producao_aviso = NULL,
+      teste_producao_em = now() - make_interval(mins => ${ESPERA_TESTE_PRODUCAO_MIN}) WHERE id = ${id}`;
+    await registrarEvento(id, autor, "registro", "Pediu o teste automático em produção. Um agente testa em alguns minutos, só olhando.");
+  }
+}
+
 export type AvisoProducao = { ids: number[]; grupoId: string; texto: string };
 
 /**
