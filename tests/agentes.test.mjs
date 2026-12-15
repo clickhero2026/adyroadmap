@@ -488,7 +488,7 @@ test("teste automático na hmg: merge com testar leva ao agente testador; passou
   await d.situacaoDoPr(id, { situacao: "mergeado", base: "hmg", testar: true });
   let t = await d.buscarTarefa(id);
   assert.equal(t.etapa_agente, "testando_hmg");
-  assert.equal(t.status, "em_validacao");
+  assert.equal(t.status, "fazendo", "teste automático é trabalho dos agentes: conta como Fazendo");
   assert.ok((await d.filaDosAgentes()).tarefas.some((x) => x.id === id), "o testador pega da fila");
   // Do teste só sai para em_homologacao ou ajuste.
   await rejeita(d.etapaPeloAgente(id, { etapa: "pronto_validar", link: "https://github.com/o/r/pull/11" }), /em_homologacao/);
@@ -667,6 +667,16 @@ test("subtarefas: nascem aprovadas, ligadas à principal, e cada parte espera a 
   assert.equal(p4.espera_tarefa_id, null);
   assert.equal(p2.etapa_agente, "aprovada");
   assert.equal(p2.status, "a_fazer", "esperando não conta como fazendo");
+  assert.equal(p4.status, "fazendo", "parte que não espera ninguém já conta como Fazendo");
+  assert.ok(p4.iniciada_em);
+  // Tela Time: a parte que espera fica em "Na fila", não em "Programando".
+  const r = await import("../src/lib/rotulos.ts");
+  const doTime = (await d.painelDoTime()).tarefas;
+  const noTime = (id) => doTime.find((x) => x.id === id);
+  assert.equal(noTime(p2.id).esperando_titulo, (await d.buscarTarefa(mae)).titulo);
+  assert.equal(r.colunaDoFluxo(noTime(p2.id), true), "fila");
+  assert.equal(noTime(p4.id).esperando_titulo, null);
+  assert.equal(r.colunaDoFluxo(noTime(p4.id), true), "codigo");
   assert.equal(p2.peso, 3, "peso herdado da principal");
   assert.equal(p3.peso, 1);
   assert.equal(p2.objetivo_id, 1);
@@ -688,6 +698,8 @@ test("subtarefas: nascem aprovadas, ligadas à principal, e cada parte espera a 
   fila = (await d.filaDosAgentes()).tarefas.map((t) => t.id);
   assert.ok(fila.includes(p2.id));
   assert.ok(!fila.includes(p3.id));
+  assert.equal((await d.buscarTarefa(p2.id)).status, "fazendo", "liberada: passa a contar como Fazendo");
+  assert.equal((await d.buscarTarefa(p3.id)).status, "a_fazer", "a 3 continua esperando em A fazer");
 
   const partes = await d.parentesDaTarefa(p3);
   assert.equal(partes.mae.id, mae);

@@ -277,8 +277,13 @@ export const FLUXO_AGENTES = [
 export type ColunaFluxo = (typeof FLUXO_AGENTES)[number]["chave"];
 
 /** Em qual coluna do fluxo a tarefa está. null = travada (bloqueado) ou fora do time. */
-export function colunaDoFluxo(t: { etapa_agente: EtapaAgente | null; status: string }, specAprovada: boolean): ColunaFluxo | null {
+export function colunaDoFluxo(
+  t: { etapa_agente: EtapaAgente | null; status: string; esperando_titulo?: string | null },
+  specAprovada: boolean,
+): ColunaFluxo | null {
   if (!t.etapa_agente) return t.status === "concluida" ? "producao" : null;
+  // Parte que espera outra entrar na homologação: ninguém está programando ela ainda (15/12, Rafael).
+  if (t.etapa_agente === "aprovada" && t.esperando_titulo) return "fila";
   switch (t.etapa_agente) {
     case "na_fila":
       return "fila";

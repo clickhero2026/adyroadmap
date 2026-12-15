@@ -116,7 +116,7 @@ export function ListaAnexos({ anexos, remover }: { anexos: AnexoInfo[]; remover?
 }
 
 /** Trilha com as etapas do fluxo; a atual em destaque e as que dependem do Rafael marcadas. */
-function Trilha({ t, specAprovada }: { t: Tarefa; specAprovada: boolean }) {
+function Trilha({ t, specAprovada }: { t: Tarefa & { esperando_titulo?: string | null }; specAprovada: boolean }) {
   const atual = colunaDoFluxo(t, specAprovada);
   // Cada tarefa segue um caminho para produção: o lote (Próxima atualização) ou o urgente (PR só dela).
   const urgente = atual === "preparar" || atual === "publicar";
@@ -358,7 +358,7 @@ export function AgentesTarefa({
   voltar,
   specAprovada,
 }: {
-  t: Tarefa;
+  t: Tarefa & { esperando_titulo?: string | null };
   eventos: Evento[];
   voltar: string;
   specAprovada: boolean;
