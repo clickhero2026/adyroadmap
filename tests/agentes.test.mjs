@@ -295,7 +295,7 @@ test("detalhes técnicos entram no histórico com tipo próprio", async () => {
 test("quadro do Time: cada coluna é só vez do Rafael ou só vez dos agentes", async () => {
   const r = await import("../src/lib/rotulos.ts");
   for (const [etapa, info] of Object.entries(r.ETAPAS_AGENTE)) {
-    if (etapa === "bloqueado") continue; // fica na faixa vermelha, fora das colunas
+    if (etapa === "bloqueado" || etapa === "guardada") continue; // faixa vermelha e bloco de guardadas, fora das colunas
     for (const aprovada of [false, true]) {
       const chave = r.colunaDoFluxo({ etapa_agente: etapa, status: "fazendo" }, aprovada);
       const coluna = r.FLUXO_AGENTES.find((c) => c.chave === chave);
@@ -442,6 +442,31 @@ test("lote: tarefa que não coube continua aprovada esperando o próximo pacote;
   assert.equal((await d.buscarTarefa(c)).etapa_agente, "em_homologacao");
   assert.equal((await d.painelDaAtualizacao()).aberta, null);
   assert.equal((await sql`SELECT status FROM atualizacoes WHERE id = ${aid2}`)[0].status, "cancelada");
+});
+
+test("guardada: sai da vez do Rafael e da atualização até o grupo ficar pronto", async () => {
+  await limparAtualizacoes();
+  await sql`UPDATE tarefas SET etapa_agente = NULL WHERE etapa_agente = 'guardada'`;
+  const [a, b] = [await naHomologacao(131), await naHomologacao(132)];
+  await d.mandarParaAtualizacao(b, "Rafael");
+  const pendente = await novaTarefa({ titulo: "Parte que ainda não chegou" });
+  await d.guardarTarefa(a, "Rafael");
+  await d.guardarTarefa(b, "Rafael");
+  await rejeita(d.guardarTarefa(pendente, "Rafael"), /homologação/);
+  let t = await d.buscarTarefa(a);
+  assert.equal(t.etapa_agente, "guardada");
+  assert.equal(t.status, "em_validacao");
+  assert.equal((await d.painelDaAtualizacao()).esperando.length, 0, "guardada não espera atualização");
+  const { tarefas } = await d.painelDoTime();
+  assert.ok(!tarefas.some((x) => [a, b].includes(x.id) && x.etapa_agente !== "guardada"));
+  let [g] = (await d.painelGuardadas()).filter((x) => x.guardadas.some((y) => y.id === a));
+  assert.deepEqual(g.guardadas.map((x) => x.id).sort(), [a, b].sort());
+  assert.ok(g.faltam.some((f) => f.id === pendente), "mostra o que falta do grupo");
+  await d.tirarDaGuarda(a, "Rafael");
+  assert.equal((await d.buscarTarefa(a)).etapa_agente, "em_homologacao");
+  await rejeita(d.tirarDaGuarda(a, "Rafael"), /não está guardada/);
+  await d.mandarParaAtualizacao(b, "Rafael");
+  assert.equal((await d.buscarTarefa(b)).etapa_agente, "na_atualizacao", "Aprovado direto da guarda");
 });
 
 test("lote: aprovada não recebe tarefa nova; travada tenta de novo; desfazer volta as tarefas para a homologação", async () => {

@@ -597,3 +597,8 @@ pre.whats { white-space: pre-wrap; font-family: var(--font-body, inherit); font-
 .contador-decisoes strong { font-size: 28px; color: var(--done); line-height: 1; }
 .contador-decisoes.zerado strong { color: var(--late); }
 .atu-teste-falhou { color: var(--late); font-weight: 600; }
+
+/* Guardadas até o grupo ficar pronto (tela Time, 15/12) */
+.guardadas-grupo { padding: 8px 0; border-top: 1px solid var(--linha, #e5e7eb); }
+.guardadas-grupo:first-child { border-top: 0; }
+.guardadas-grupo p { margin: 4px 0; }
