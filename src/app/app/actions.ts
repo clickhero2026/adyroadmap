@@ -25,6 +25,8 @@ import {
   mandarParaProducao,
   mandarParaAtualizacao,
   tirarDaAtualizacao,
+  guardarTarefa,
+  tirarDaGuarda,
   montarAtualizacaoAgora,
   aprovarAtualizacao,
   cancelarAprovacaoAtualizacao,
@@ -153,6 +155,14 @@ export async function acaoMandarAtualizacao(form: FormData) {
 
 export async function acaoTirarDaAtualizacao(form: FormData) {
   await naTarefa(form, (id, autor) => tirarDaAtualizacao(id, autor));
+}
+
+export async function acaoGuardarTarefa(form: FormData) {
+  await naTarefa(form, (id, autor) => guardarTarefa(id, autor));
+}
+
+export async function acaoTirarDaGuarda(form: FormData) {
+  await naTarefa(form, (id, autor) => tirarDaGuarda(id, autor));
 }
 
 // Atualização em lote (tela Time).

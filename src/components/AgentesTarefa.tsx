@@ -27,6 +27,8 @@ import {
   acaoMandarProducao,
   acaoMandarAtualizacao,
   acaoTirarDaAtualizacao,
+  acaoGuardarTarefa,
+  acaoTirarDaGuarda,
   acaoConfirmarProducao,
   acaoTestarProducao,
   acaoPedirAjuste,
@@ -213,6 +215,11 @@ function Decisao({ t, voltar }: { t: Tarefa; voltar: string }) {
               🚨 Urgente: enviar agora
             </button>
           </>
+        )}
+        {t.etapa_agente === "em_homologacao" && (
+          <button type="submit" formAction={acaoGuardarTarefa} title="Sai da sua vez e de qualquer atualização até as outras tarefas do objetivo chegarem à homologação.">
+            🗄️ Guardar até o grupo ficar pronto
+          </button>
         )}
         <button className={["aguardando_ok", "em_homologacao", "pronto_validar", "pronto_producao", "conferir_producao"].includes(t.etapa_agente!) ? "" : "primario"} type="submit" formAction={acaoPedirAjuste}>
           {bloqueado ? "Responder" : "Pedir ajuste"}
@@ -448,8 +455,29 @@ export function AgentesTarefa({
               <button type="submit" formAction={acaoTirarDaAtualizacao}>
                 Tirar da próxima atualização
               </button>
+              <button type="submit" formAction={acaoGuardarTarefa}>
+                🗄️ Guardar até o grupo ficar pronto
+              </button>
               <button type="submit" formAction={acaoMandarProducao}>
                 🚨 Urgente: enviar agora
+              </button>
+            </div>
+          </form>
+        )}
+
+        {t.etapa_agente === "guardada" && (
+          <form className="form-limpo">
+            <Ocultos id={t.id} voltar={voltar} />
+            <p>
+              🗄️ Guardada. A mudança está na homologação, mas não entra em nenhuma atualização até você decidir. Use quando todas
+              as tarefas do objetivo estiverem na homologação (a tela <a href="/app/time">Time</a> mostra o que ainda falta).
+            </p>
+            <div className="acoes">
+              <button className="primario" type="submit" formAction={acaoTirarDaGuarda}>
+                Voltar para testar
+              </button>
+              <button type="submit" formAction={acaoMandarAtualizacao}>
+                ✅ Aprovado, vai na próxima atualização
               </button>
             </div>
           </form>

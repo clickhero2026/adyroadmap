@@ -530,6 +530,7 @@ const STATUS_DA_ETAPA: Partial<Record<EtapaAgente, StatusTarefa>> = {
   testando_hmg: "fazendo",
   em_homologacao: "em_validacao",
   na_atualizacao: "em_validacao",
+  guardada: "em_validacao",
   para_producao: "em_validacao",
   pronto_producao: "em_validacao",
   conferir_producao: "em_validacao",
@@ -665,7 +666,7 @@ function conferirProntaParaProducao(t: Tarefa, aceitas: EtapaAgente[]) {
  */
 export async function mandarParaAtualizacao(id: number, autor: string, obs?: unknown, arquivos: ArquivoEnviado[] = []) {
   const t = await tarefaComAgentes(id);
-  conferirProntaParaProducao(t, ["em_homologacao", "pronto_validar", "testando_hmg"]);
+  conferirProntaParaProducao(t, ["em_homologacao", "pronto_validar", "testando_hmg", "guardada"]);
   const prontos = await prepararAnexos(arquivos);
   await mudarEtapa(t, "na_atualizacao", { agente: null });
   const frase = texto(obs, 5000) ?? "Testado na homologação. Vai na próxima atualização";
@@ -679,7 +680,7 @@ export async function mandarParaAtualizacao(id: number, autor: string, obs?: unk
  */
 export async function mandarParaProducao(id: number, autor: string, obs?: unknown, arquivos: ArquivoEnviado[] = []) {
   const t = await tarefaComAgentes(id);
-  conferirProntaParaProducao(t, ["em_homologacao", "pronto_validar", "testando_hmg", "na_atualizacao"]);
+  conferirProntaParaProducao(t, ["em_homologacao", "pronto_validar", "testando_hmg", "na_atualizacao", "guardada"]);
   const prontos = await prepararAnexos(arquivos);
   await soltarDaAtualizacao(t);
   // Concluída antes da hora (só estava na hmg) volta a "Em validação" até o PR de produção entrar.
@@ -1054,6 +1055,62 @@ export async function cancelarAprovacaoAtualizacao(id: number) {
   const a = await buscarAtualizacao(id);
   if (a.status !== "aprovada") throw new ErroValidacao("A atualização não está aprovada");
   await mudarAtualizacao(id, { status: "pronta", janela: null, aprovada_por: null, aprovada_em: null });
+}
+
+/**
+ * 15/12 (Rafael): guarda uma tarefa que já está na homologação até o objetivo dela (o grupo) ficar pronto.
+ * Ela sai da vez do Rafael e de qualquer atualização, e fica num bloco separado na tela Time.
+ */
+export async function guardarTarefa(id: number, autor: string) {
+  const t = await tarefaComAgentes(id);
+  if (!t.etapa_agente || !["em_homologacao", "testando_hmg", "na_atualizacao"].includes(t.etapa_agente)) {
+    throw new ErroValidacao("Só dá para guardar tarefa que já está na homologação");
+  }
+  await soltarDaAtualizacao(t);
+  await mudarEtapa(t, "guardada", { agente: null });
+  await registrarEvento(id, autor, "registro",
+    "Guardada até o grupo ficar pronto. Não entra em nenhuma atualização. Quando todas as tarefas do objetivo estiverem na homologação, use **Voltar para testar** ou **Aprovado**.");
+}
+
+/** Tira a tarefa da guarda: ela volta para "Testar na homologação". */
+export async function tirarDaGuarda(id: number, autor: string) {
+  const t = await tarefaComAgentes(id);
+  if (t.etapa_agente !== "guardada") throw new ErroValidacao("A tarefa não está guardada");
+  await mudarEtapa(t, "em_homologacao");
+  await registrarEvento(id, autor, "registro", "Saiu da guarda. Voltou para Testar na homologação.");
+}
+
+export type GrupoGuardado = {
+  objetivo_id: number;
+  objetivo_nome: string;
+  guardadas: { id: number; titulo: string }[];
+  /** Tarefas do mesmo objetivo que ainda não chegaram à homologação. */
+  faltam: { id: number; titulo: string }[];
+};
+
+/** Tela Time: tarefas guardadas, por objetivo, com o que ainda falta do grupo chegar à homologação. */
+export async function painelGuardadas(): Promise<GrupoGuardado[]> {
+  const sql = db();
+  const guardadas = await sql<{ id: number; titulo: string; objetivo_id: number; objetivo_nome: string }[]>`
+    SELECT t.id, t.titulo, t.objetivo_id, o.nome AS objetivo_nome
+    FROM tarefas t JOIN objetivos o ON o.id = t.objetivo_id
+    WHERE t.etapa_agente = 'guardada' ORDER BY o.nome, t.id`;
+  if (!guardadas.length) return [];
+  const objetivos = [...new Set(guardadas.map((g) => g.objetivo_id))];
+  const faltam = await sql<{ id: number; titulo: string; objetivo_id: number }[]>`
+    SELECT id, titulo, objetivo_id FROM tarefas
+    WHERE objetivo_id IN ${sql(objetivos)} AND status NOT IN ('concluida', 'cancelada')
+      AND (etapa_agente IS NULL OR etapa_agente IN ${sql(ANTES_DA_HMG)})
+    ORDER BY id`;
+  return objetivos.map((oid) => {
+    const gs = guardadas.filter((g) => g.objetivo_id === oid);
+    return {
+      objetivo_id: oid,
+      objetivo_nome: gs[0].objetivo_nome,
+      guardadas: gs.map(({ id, titulo }) => ({ id, titulo })),
+      faltam: faltam.filter((f) => f.objetivo_id === oid).map(({ id, titulo }) => ({ id, titulo })),
+    };
+  });
 }
 
 /** Tira uma tarefa da próxima atualização: ela volta para a homologação. Se o pacote já estava montado, ele é montado de novo sem ela. */

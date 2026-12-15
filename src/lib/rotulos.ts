@@ -140,6 +140,8 @@ export const ETAPAS_AGENTE = {
   testando_hmg: { nome: "Teste automático na homologação", vez: "agentes", cor: "ok" },
   em_homologacao: { nome: "Na homologação: testar", vez: "rafael", cor: "warn" },
   na_atualizacao: { nome: "Na próxima atualização", vez: "ninguem", cor: "done" },
+  // 15/12 (Rafael): já na homologação, mas só vai para produção quando todo o objetivo (grupo) estiver pronto.
+  guardada: { nome: "Guardada até o grupo ficar pronto", vez: "ninguem", cor: "mute" },
   para_producao: { nome: "Urgente: preparando a produção", vez: "agentes", cor: "ok" },
   pronto_producao: { nome: "PR de produção para aprovar", vez: "rafael", cor: "done" },
   conferir_producao: { nome: "Conferir em produção", vez: "rafael", cor: "warn" },
