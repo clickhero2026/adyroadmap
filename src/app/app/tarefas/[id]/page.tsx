@@ -156,7 +156,7 @@ export default async function EditarTarefa({
           </div>
         </form>
       </section>
-      <AgentesTarefa t={t} eventos={eventos} voltar={voltar} specAprovada={aprovada} />
+      <AgentesTarefa t={{ ...t, esperando_titulo: partes.esperando?.titulo ?? null }} eventos={eventos} voltar={voltar} specAprovada={aprovada} />
       <form action={acaoExcluirTarefa}>
         <input type="hidden" name="id" value={t.id} />
         <input type="hidden" name="_voltar" value={voltar} />

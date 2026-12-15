@@ -513,6 +513,8 @@ export async function registrarEvento(
 
 // Status do roadmap que acompanha cada etapa. Etapas sem entrada não mexem no status.
 // 14/12 (Rafael): conta como Fazendo desde que o agente começa a spec (na fila ainda é A fazer).
+// 15/12 (Rafael): o teste automático na homologação também é trabalho dos agentes, então conta como Fazendo.
+// Parte (subtarefa) que espera outra entrar na homologação fica em A fazer e aparece em "Na fila" na tela Time.
 const STATUS_DA_ETAPA: Partial<Record<EtapaAgente, StatusTarefa>> = {
   spec: "fazendo",
   aguardando_ok: "fazendo",
@@ -521,7 +523,7 @@ const STATUS_DA_ETAPA: Partial<Record<EtapaAgente, StatusTarefa>> = {
   em_revisao: "fazendo",
   ajuste: "fazendo",
   pronto_validar: "em_validacao",
-  testando_hmg: "em_validacao",
+  testando_hmg: "fazendo",
   em_homologacao: "em_validacao",
   na_atualizacao: "em_validacao",
   para_producao: "em_validacao",
@@ -552,6 +554,15 @@ async function mudarEtapa(t: Tarefa, etapa: EtapaAgente | null, extra: { agente?
   if (extra.link !== undefined) v.link = extra.link;
   const sql = db();
   await sql`UPDATE tarefas SET ${sql(v)} WHERE id = ${t.id}`;
+  // Entrou na homologação: as partes que esperavam por ela estão liberadas para os agentes e passam a contar como Fazendo.
+  if (etapa && !ANTES_DA_HMG.includes(etapa)) await liberarPartes(t.id);
+}
+
+/** Partes já aprovadas que esperavam esta tarefa e ainda estão em A fazer passam para Fazendo. */
+async function liberarPartes(id: number) {
+  await db()`
+    UPDATE tarefas SET status = 'fazendo', iniciada_em = COALESCE(iniciada_em, hoje())
+    WHERE espera_tarefa_id = ${id} AND etapa_agente = 'aprovada' AND status = 'a_fazer'`;
 }
 
 /** A spec desta rodada foi aprovada? (aprovação depois do último envio) */
@@ -1295,6 +1306,11 @@ export async function criarSubtarefas(maeId: number, d: DadosSubtarefas): Promis
         VALUES (${mae.objetivo_id}, ${p.titulo}, ${p.peso}, ${mae.responsavel},
                 GREATEST(COALESCE(${mae.prazo}::date, hoje()), hoje()), ${p.descricao}, 'aprovada', ${maeId}, ${espera})
         RETURNING id`;
+      // Status igual ao da tela Time: parte que espera outra ainda não entrada na homologação fica em A fazer ("Na fila");
+      // a que já pode ser pega pelos agentes conta como Fazendo, como qualquer tarefa com spec aprovada.
+      await tx`
+        UPDATE tarefas tt SET status = 'fazendo', iniciada_em = COALESCE(iniciada_em, hoje())
+        WHERE tt.id = ${nova.id} AND NOT ${esperandoOutra(tx as unknown as ReturnType<typeof db>)}`;
       await tx`INSERT INTO tarefa_eventos (tarefa_id, autor, tipo, texto) VALUES
         (${nova.id}, ${autor}, 'envio', ${`Parte da tarefa “${mae.titulo}”, criada pelo agente ao dividir o trabalho.`})`;
       await tx`INSERT INTO tarefa_eventos (tarefa_id, autor, tipo, texto) VALUES
@@ -1483,7 +1499,12 @@ export async function registrarBatida(d: DadosBatida) {
   return { pausado: (await estadoAgentes()).pausado };
 }
 
-export type TarefaDoTime = Tarefa & { ultima_atividade: string | null; spec_aprovada: boolean };
+export type TarefaDoTime = Tarefa & {
+  ultima_atividade: string | null;
+  spec_aprovada: boolean;
+  /** Título da tarefa que esta parte espera entrar na homologação (null = não espera nada). */
+  esperando_titulo: string | null;
+};
 
 /** Tudo o que a tela Time mostra. */
 export async function painelDoTime() {
@@ -1501,7 +1522,8 @@ export async function painelDoTime() {
           SELECT 1 FROM tarefa_eventos a
           WHERE a.tarefa_id = t.id AND a.tipo = 'aprovacao'
             AND a.id > COALESCE((SELECT max(e.id) FROM tarefa_eventos e WHERE e.tarefa_id = t.id AND e.tipo = 'envio'), 0)
-        ) AS spec_aprovada
+        ) AS spec_aprovada,
+        (SELECT w.titulo FROM tarefas w WHERE w.id = tt.espera_tarefa_id AND ${esperandoOutra(sql)}) AS esperando_titulo
       FROM v_tarefas t JOIN objetivos o ON o.id = t.objetivo_id JOIN tarefas tt ON tt.id = t.id
       WHERE tt.etapa_agente IS NOT NULL
          -- Última coluna do quadro: publicadas em produção nos últimos 14 dias.
