@@ -183,6 +183,13 @@
       "when": 1797354000000,
       "tag": "0025_status_fazendo_agentes",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797353784247,
+      "tag": "0026_fora_do_pacote",
+      "breakpoints": true
     }
   ]
 }

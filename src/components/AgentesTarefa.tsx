@@ -438,6 +438,12 @@ export function AgentesTarefa({
               🗓️ Aprovada. Sobe para produção junto com as outras na próxima atualização (
               {janelaBR(proximaJanela())}, depois que você aprovar o pacote na tela <a href="/app/time">Time</a>).
             </p>
+            {t.fora_motivo && (
+              <p className="muted">
+                Ficou fora do último pacote: {t.fora_motivo} Sua aprovação continua valendo e ela tenta de novo sozinha no
+                próximo pacote.
+              </p>
+            )}
             <div className="acoes">
               <button type="submit" formAction={acaoTirarDaAtualizacao}>
                 Tirar da próxima atualização

@@ -102,6 +102,9 @@ export const tarefas = pgTable("tarefas", {
   testeProducaoEm: timestamp("teste_producao_em", { withTimezone: true }),
   // Aviso de falha no WhatsApp (grupo de demandas): pendente | enviado | falhou.
   testeProducaoAviso: text("teste_producao_aviso"),
+  // Ficou fora do último pacote de produção (15/12): motivo e quando. Continua aprovada (na_atualizacao) e tenta de novo.
+  foraMotivo: text("fora_motivo"),
+  foraEm: timestamp("fora_em", { withTimezone: true }),
   criadaEm: timestamp("criada_em", { withTimezone: true }).notNull().defaultNow(),
 });
 

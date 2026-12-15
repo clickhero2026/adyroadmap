@@ -5,6 +5,7 @@ import {
   AGENDA_ATUALIZACAO,
   ETAPAS_AGENTE,
   STATUS_TAREFA,
+  agoraSP,
   horaDeMontar,
   proximaJanela,
   type AgendaAtualizacao,
@@ -70,6 +71,9 @@ export type Tarefa = {
   tarefa_mae_id: number | null;
   espera_tarefa_id: number | null;
   teste_producao: TesteProducao | null;
+  /** Ficou fora do último pacote (15/12): o motivo dado pelo agente. Continua aprovada, esperando o próximo. */
+  fora_motivo: string | null;
+  fora_em: string | null;
 };
 
 /** Teste automático em produção (14/12): ver proximoTesteProducao. */
@@ -105,7 +109,7 @@ export async function buscarObjetivo(id: number) {
 // Colunas novas (descrição e etapa dos agentes) vêm da tabela; a view v_tarefas guarda as colunas de quando foi criada.
 const camposTarefa = () => db()`t.id, t.objetivo_id, o.nome AS objetivo_nome, t.titulo, t.status, t.peso, t.responsavel,
            t.prazo, t.iniciada_em, t.concluida_em, t.link, t.situacao, t.sem_prazo, tt.descricao, tt.etapa_agente, tt.agente, tt.atualizacao_id,
-           tt.tarefa_mae_id, tt.espera_tarefa_id, tt.teste_producao`;
+           tt.tarefa_mae_id, tt.espera_tarefa_id, tt.teste_producao, tt.fora_motivo, tt.fora_em`;
 
 export async function listarTarefas(filtro: { objetivoId?: number } = {}) {
   const sql = db();
@@ -543,6 +547,8 @@ async function mudarEtapa(t: Tarefa, etapa: EtapaAgente | null, extra: { agente?
   // Passa por atualizarTarefa para valer a mesma regra de prazo e de datas de início/conclusão.
   if (status && status !== t.status) await atualizarTarefa(t.id, { status });
   const v: Record<string, unknown> = { etapa_agente: etapa };
+  // Saiu da espera do pacote (ou mudou de etapa): o aviso de "ficou fora do último pacote" não vale mais.
+  if (etapa !== t.etapa_agente) Object.assign(v, { fora_motivo: null, fora_em: null });
   // Entrou em produção agora: o agente testador roda o roteiro no app de produção (ver proximoTesteProducao).
   if (etapa === "conferir_producao" && t.etapa_agente !== "conferir_producao") {
     Object.assign(v, { teste_producao: "esperando", teste_producao_em: db()`now()`, teste_producao_aviso: null });
@@ -783,6 +789,8 @@ export type TarefaDaAtualizacao = {
   link: string | null;
   status: StatusTarefa;
   teste_producao: TesteProducao | null;
+  fora_motivo: string | null;
+  fora_em: string | null;
 };
 
 const ABERTAS: StatusAtualizacao[] = ["montar", "montando", "pronta", "aprovada", "travada"];
@@ -813,14 +821,23 @@ async function mudarAtualizacao(id: number, v: Partial<Record<keyof Atualizacao,
 
 async function tarefasDaAtualizacao(id: number) {
   return db()<TarefaDaAtualizacao[]>`
-    SELECT id, titulo, etapa_agente, link, status, teste_producao FROM tarefas WHERE atualizacao_id = ${id} ORDER BY id`;
+    SELECT id, titulo, etapa_agente, link, status, teste_producao, fora_motivo, fora_em FROM tarefas WHERE atualizacao_id = ${id} ORDER BY id`;
 }
 
-/** Tarefas aprovadas que ainda não entraram em nenhum pacote. */
+/** Tarefas aprovadas que ainda não entraram em nenhum pacote (inclui as que ficaram fora do último). */
 async function tarefasEsperando() {
   return db()<TarefaDaAtualizacao[]>`
-    SELECT id, titulo, etapa_agente, link, status, teste_producao FROM tarefas
+    SELECT id, titulo, etapa_agente, link, status, teste_producao, fora_motivo, fora_em FROM tarefas
     WHERE etapa_agente = 'na_atualizacao' AND atualizacao_id IS NULL ORDER BY id`;
+}
+
+/**
+ * 15/12 (Rafael): tarefa que ficou fora de um pacote (depende de outra mudança, conflito) continua aprovada,
+ * esperando. Ela tenta de novo junto com a próxima tarefa aprovada que chegar (que pode ser justamente a que faltava)
+ * ou sozinha no próximo dia de atualização. No mesmo dia, sozinha, não remonta o pacote (senão ficaria em círculo).
+ */
+function foraHoje(t: TarefaDaAtualizacao, agora: Date) {
+  return !!t.fora_em && agoraSP(new Date(t.fora_em)).data >= agoraSP(agora).data;
 }
 
 /**
@@ -842,9 +859,10 @@ async function soltarDaAtualizacao(t: Tarefa) {
 }
 
 /** Junta as tarefas que esperam num pacote (o aberto ou um novo), para um agente montar. Devolve o id ou null. */
-async function juntarNoPacote(): Promise<number | null> {
+async function juntarNoPacote(agora = new Date(), forcar = false): Promise<number | null> {
   const esperando = await tarefasEsperando();
   if (!esperando.length) return null;
+  if (!forcar && esperando.every((t) => foraHoje(t, agora))) return null;
   let a = await atualizacaoAberta();
   // Já aprovada (ou um agente montando agora): as novas esperam a próxima, para não mexer no que o Rafael aprovou.
   if (a && (a.status === "aprovada" || a.status === "montando")) return null;
@@ -855,7 +873,7 @@ async function juntarNoPacote(): Promise<number | null> {
   } else if (a.status !== "montar") {
     await mudarAtualizacao(a.id, { status: "montar", janela: null, aprovada_por: null, aprovada_em: null, erro: null });
   }
-  await sql`UPDATE tarefas SET atualizacao_id = ${a.id} WHERE id IN ${sql(esperando.map((t) => t.id))}`;
+  await sql`UPDATE tarefas SET atualizacao_id = ${a.id}, fora_motivo = NULL, fora_em = NULL WHERE id IN ${sql(esperando.map((t) => t.id))}`;
   return a.id;
 }
 
@@ -878,7 +896,7 @@ export async function acaoDaAtualizacao(agora = new Date(), agenda: AgendaAtuali
   if (a?.status === "aprovada" && a.janela && new Date(a.janela).getTime() <= agora.getTime()) {
     return { acao: "publicar", atualizacao: a, tarefas: await tarefasDaAtualizacao(a.id) };
   }
-  if (horaDeMontar(agora, agenda) && (await juntarNoPacote())) a = await atualizacaoAberta();
+  if (horaDeMontar(agora, agenda) && (await juntarNoPacote(agora))) a = await atualizacaoAberta();
   // Pelo relógio real (não pelo `agora`, que nos testes é simulado): montando há horas = o agente morreu no meio.
   const parada = a?.status === "montando" && Date.now() - new Date(a.atualizada_em).getTime() > MONTAGEM_MAX_MIN * 60_000;
   if (a && (a.status === "montar" || parada)) {
@@ -928,7 +946,8 @@ export async function resultadoDaAtualizacao(id: number, d: ResultadoAtualizacao
 
   if (novo === "pronta") {
     const prLink = link(d.link);
-    // Tarefas que não couberam (dependem de outra mudança, conflito, teste quebrado) voltam para o Rafael.
+    // Tarefas que não couberam (dependem de outra mudança, conflito, teste quebrado) continuam aprovadas, esperando
+    // o próximo pacote (15/12). Só voltam para o Rafael quando o agente pede (`voltar`: não há o que subir).
     const fora = Array.isArray(d.fora) ? d.fora : [];
     const idsFora = new Set<number>(fora.map((f) => Number((f as { id?: unknown })?.id)));
     for (const tid of idsFora) {
@@ -941,11 +960,17 @@ export async function resultadoDaAtualizacao(id: number, d: ResultadoAtualizacao
     for (const f of fora) {
       const tid = Number((f as { id?: unknown })?.id);
       const t = await tarefaComAgentes(tid);
-      await sql`UPDATE tarefas SET atualizacao_id = NULL WHERE id = ${tid}`;
-      await mudarEtapa(t, "em_homologacao");
       const motivo = texto((f as { motivo?: unknown }).motivo, 5000) ?? "Não deu para juntar com as outras.";
+      if ((f as { voltar?: unknown }).voltar === true) {
+        await sql`UPDATE tarefas SET atualizacao_id = NULL WHERE id = ${tid}`;
+        await mudarEtapa(t, "em_homologacao");
+        await registrarEvento(tid, "orquestrador", "registro",
+          `Esta tarefa ficou fora da atualização.\n\n${motivo}\n\nEla voltou para a homologação. Quando resolver, use **Aprovado** de novo, ou **Urgente: enviar agora**.`);
+        continue;
+      }
+      await sql`UPDATE tarefas SET atualizacao_id = NULL, fora_motivo = ${motivo}, fora_em = now() WHERE id = ${tid}`;
       await registrarEvento(tid, "orquestrador", "registro",
-        `Esta tarefa ficou fora da atualização.\n\n${motivo}\n\nEla continua na homologação. Quando resolver, use **Aprovado** de novo, ou **Urgente: enviar agora**.`);
+        `Esta tarefa ficou fora deste pacote.\n\n${motivo}\n\nSua aprovação continua valendo: ela segue em **Próxima atualização** e tenta de novo sozinha no próximo pacote (junto com a próxima tarefa aprovada, ou no próximo dia de atualização). Você não precisa fazer nada. Se quiser que ela volte para a homologação, use **Tirar da próxima atualização**.`);
     }
     const dentro = tarefas.filter((t) => !idsFora.has(t.id));
     if (!dentro.length) {
@@ -1009,7 +1034,7 @@ export async function montarAtualizacaoAgora() {
     await mudarAtualizacao(a.id, { status: "montar", janela: null, aprovada_por: null, aprovada_em: null, erro: null });
     return;
   }
-  if (!(await juntarNoPacote())) {
+  if (!(await juntarNoPacote(new Date(), true))) {
     if (a?.status === "aprovada") throw new ErroValidacao("A atualização já está aprovada. As novas tarefas vão na próxima");
     if (a?.status === "montando") throw new ErroValidacao("Um agente já está montando a atualização");
     if (a?.status === "montar") return;

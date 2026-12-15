@@ -388,7 +388,7 @@ test("lote: aprovadas esperam, juntam no dia, Rafael aprova e o merge é no hor�
   assert.equal(p.recentes[0].id, aid);
 });
 
-test("lote: tarefa que não coube volta para a homologação; tirar uma tarefa remonta e derruba a aprovação", async () => {
+test("lote: tarefa que não coube continua aprovada esperando o próximo pacote; tirar uma tarefa remonta e derruba a aprovação", async () => {
   await limparAtualizacoes();
   const [a, b, c] = [await naHomologacao(111), await naHomologacao(112), await naHomologacao(113)];
   for (const id of [a, b, c]) await d.mandarParaAtualizacao(id, "Rafael");
@@ -405,9 +405,11 @@ test("lote: tarefa que não coube volta para a homologação; tirar uma tarefa r
     fora: [{ id: c, motivo: "Depende de outra mudança que ainda não foi aprovada." }],
   });
   let t = await d.buscarTarefa(c);
-  assert.equal(t.etapa_agente, "em_homologacao");
+  assert.equal(t.etapa_agente, "na_atualizacao", "15/12: a aprovação do Rafael continua valendo");
   assert.equal(t.atualizacao_id, null);
-  assert.match((await d.listarEventos(c)).at(-1).texto, /ficou fora[\s\S]*Depende de outra/);
+  assert.match(t.fora_motivo, /Depende de outra/);
+  assert.match((await d.listarEventos(c)).at(-1).texto, /ficou fora[\s\S]*Depende de outra[\s\S]*continua valendo/);
+  assert.match((await d.painelDaAtualizacao()).esperando.find((x) => x.id === c).fora_motivo, /Depende de outra/);
 
   await d.aprovarAtualizacao(aid, "Rafael");
   await d.tirarDaAtualizacao(a, "Rafael");
@@ -415,21 +417,29 @@ test("lote: tarefa que não coube volta para a homologação; tirar uma tarefa r
   r = await d.acaoDaAtualizacao(SP("2026-12-09T15:00:00"));
   assert.equal(r.acao, "montar", "o pacote é montado de novo sem ela");
   assert.equal(r.atualizacao.aprovada_por, null, "a aprovação cai porque o conteúdo mudou");
-  assert.deepEqual(r.tarefas.map((x) => x.id), [b]);
+  assert.deepEqual(r.tarefas.map((x) => x.id), [b], "a que ficou fora hoje não entra sozinha no mesmo dia");
 
   // Nenhuma tarefa coube: cancela sem PR.
   await d.resultadoDaAtualizacao(aid, { status: "montando" });
-  await d.resultadoDaAtualizacao(aid, { status: "pronta", fora: [{ id: b, motivo: "Conflito" }] });
+  await d.resultadoDaAtualizacao(aid, { status: "pronta", fora: [{ id: b, motivo: "Não há o que subir", voltar: true }] });
   assert.equal((await sql`SELECT status FROM atualizacoes WHERE id = ${aid}`)[0].status, "cancelada");
-  assert.equal((await d.buscarTarefa(b)).etapa_agente, "em_homologacao");
+  assert.equal((await d.buscarTarefa(b)).etapa_agente, "em_homologacao", "com voltar: true vai para o Rafael");
+  // Mesmo dia: a que ficou fora (c) não remonta sozinha...
+  assert.equal((await d.acaoDaAtualizacao(new Date())).acao, null);
+  // ...mas entra junto com a próxima aprovada, e o aviso some.
   await d.mandarParaAtualizacao(b, "Rafael");
   await d.montarAtualizacaoAgora();
   r = await d.acaoDaAtualizacao(SP("2026-12-09T15:00:00"));
   const aid2 = r.atualizacao.id;
+  assert.deepEqual(r.tarefas.map((x) => x.id), [b, c]);
+  assert.equal((await d.buscarTarefa(c)).fora_motivo, null);
 
   // Urgente tira do pacote e vai pelo caminho de uma tarefa só. Pacote vazio é cancelado.
   await d.mandarParaProducao(b, "Rafael");
   assert.equal((await d.buscarTarefa(b)).etapa_agente, "para_producao");
+  assert.deepEqual((await d.painelDaAtualizacao()).aberta.tarefas.map((x) => x.id), [c]);
+  await d.tirarDaAtualizacao(c, "Rafael");
+  assert.equal((await d.buscarTarefa(c)).etapa_agente, "em_homologacao");
   assert.equal((await d.painelDaAtualizacao()).aberta, null);
   assert.equal((await sql`SELECT status FROM atualizacoes WHERE id = ${aid2}`)[0].status, "cancelada");
 });

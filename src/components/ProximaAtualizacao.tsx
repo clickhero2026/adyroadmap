@@ -31,6 +31,7 @@ function ListaTarefas({ tarefas }: { tarefas: TarefaDaAtualizacao[] }) {
       {tarefas.map((t) => (
         <li key={t.id}>
           <Link href={`/app/tarefas/${t.id}?voltar=/app/time`}>{t.titulo}</Link> <SeloTeste t={t} />
+          {t.fora_motivo && <span className="muted"> · ficou fora do último pacote: {t.fora_motivo}</span>}
         </li>
       ))}
     </ul>

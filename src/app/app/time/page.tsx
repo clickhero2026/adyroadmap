@@ -41,6 +41,11 @@ function Cartao({ t, humano }: { t: TarefaDoTime; humano: boolean }) {
               <span className="badge ok">Spec aprovada</span>
             ))}
           {t.etapa_agente === "testando_hmg" && <span className="badge ok">🧪 Agente testando</span>}
+          {t.etapa_agente === "na_atualizacao" && t.fora_motivo && (
+            <span className="badge" title={t.fora_motivo}>
+              Ficou fora do último pacote: tenta de novo no próximo
+            </span>
+          )}
           {t.etapa_agente === "conferir_producao" && t.teste_producao && TESTE_PRODUCAO[t.teste_producao] && (
             <span className={`badge ${TESTE_PRODUCAO[t.teste_producao].cor}`}>{TESTE_PRODUCAO[t.teste_producao].nome}</span>
           )}
