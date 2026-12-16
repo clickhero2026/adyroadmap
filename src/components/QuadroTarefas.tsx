@@ -68,6 +68,7 @@ export function QuadroTarefas({ tarefas, colunas, voltar }: { tarefas: Tarefa[];
           </button>
         </div>
       )}
+      <p className="so-celular dica-deslizar">Deslize para o lado para ver as outras colunas →</p>
       <div className="board quadro" style={{ ["--cols" as string]: colunas.length }}>
         {colunas.map((col) => {
           const doStatus = lista.filter((t) => t.status === col);

@@ -173,6 +173,7 @@ export default async function Time({ searchParams }: { searchParams: Promise<{ e
 
       <Guardadas grupos={guardadas} />
 
+      <p className="so-celular dica-deslizar">Deslize para o lado para ver as outras etapas →</p>
       <div className="kanban-rolagem">
         <ol className="kanban" style={{ ["--cols" as string]: FLUXO_AGENTES.length }}>
           {FLUXO_AGENTES.map((c, i) => {

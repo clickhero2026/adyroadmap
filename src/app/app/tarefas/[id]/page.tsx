@@ -36,7 +36,7 @@ export default async function EditarTarefa({
   const anexos = todosAnexos.filter((a) => !a.evento_id);
   const sit = SITUACAO_TAREFA[t.situacao];
   return (
-    <div className="wrap" style={{ maxWidth: 820 }}>
+    <div className="wrap pagina-tarefa" style={{ maxWidth: 820 }}>
       <p className="small">
         <Link href={voltar}>← Tarefas</Link> · <Link href={`/app/objetivos/${t.objetivo_id}`}>{t.objetivo_nome}</Link>
       </p>
