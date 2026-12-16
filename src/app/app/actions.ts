@@ -179,6 +179,10 @@ export async function acaoAprovarAtualizacao(form: FormData) {
   await naAtualizacao(form, (id, autor) => aprovarAtualizacao(id, autor));
 }
 
+export async function acaoPublicarAgora(form: FormData) {
+  await naAtualizacao(form, (id, autor) => aprovarAtualizacao(id, autor, new Date(), undefined, true));
+}
+
 export async function acaoCancelarAprovacao(form: FormData) {
   await naAtualizacao(form, (id) => cancelarAprovacaoAtualizacao(id));
 }

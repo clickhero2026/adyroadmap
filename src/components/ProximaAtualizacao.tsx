@@ -14,6 +14,7 @@ import {
   acaoConfirmarVarias,
   acaoDesfazerAtualizacao,
   acaoMontarAtualizacao,
+  acaoPublicarAgora,
   acaoTestarProducaoVarias,
 } from "@/app/app/actions";
 
@@ -92,7 +93,7 @@ export function ProximaAtualizacao({ p, conferir }: { p: PainelAtualizacao; conf
     a?.status === "aprovada"
       ? `não entram no pacote aprovado; vão no de ${diaSeguinte}`
       : juntaNoPacote
-        ? `não estão no pacote acima. Juntar refaz o pacote com elas e pede sua aprovação de novo; sem isso, entram ${diaPacote} ao meio-dia`
+        ? `não estão no pacote acima. Juntar refaz o pacote com elas e pede sua aprovação de novo; sem isso, vão no próximo pacote`
         : `entram no pacote ${diaPacote} ao meio-dia`;
 
   return (
@@ -126,6 +127,11 @@ export function ProximaAtualizacao({ p, conferir }: { p: PainelAtualizacao; conf
                   ✅ Aprovar pacote (sobe {janelaBR(p.proxima)})
                 </Botao>
               )}
+              {a.status === "pronta" && (
+                <Botao id={a.id} acao={acaoPublicarAgora}>
+                  🚀 Aprovar e publicar agora
+                </Botao>
+              )}
               {a.status === "aprovada" && (
                 <Botao id={a.id} acao={acaoCancelarAprovacao}>
                   Cancelar aprovação
@@ -141,6 +147,12 @@ export function ProximaAtualizacao({ p, conferir }: { p: PainelAtualizacao; conf
         >
           <ListaTarefas tarefas={a.tarefas} />
           {a.resumo && <TextoFormatado texto={a.resumo} />}
+          {a.status === "pronta" && (
+            <p className="small muted">
+              Publicar agora é a exceção: sobe assim que os testes passarem, sem esperar {diaPacote}. O app reinicia por alguns
+              minutos nessa hora.
+            </p>
+          )}
           {a.status === "aprovada" && (
             <p className="small muted">
               Aprovada por {a.aprovada_por} em {dataHoraBR(a.aprovada_em)}. Para tirar uma tarefa, abra a tarefa e use Tirar da próxima
