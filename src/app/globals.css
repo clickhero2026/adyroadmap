@@ -602,3 +602,100 @@ pre.whats { white-space: pre-wrap; font-family: var(--font-body, inherit); font-
 .guardadas-grupo { padding: 8px 0; border-top: 1px solid var(--linha, #e5e7eb); }
 .guardadas-grupo:first-child { border-top: 0; }
 .guardadas-grupo p { margin: 4px 0; }
+
+/* ---------- Celular (16/12): mesmas telas, em uma coluna, com toques confortáveis ---------- */
+.so-celular { display: none; }
+@media (max-width: 640px) {
+  .so-celular { display: block; }
+  .dica-deslizar { margin: 0 0 -8px; font-size: 13px; color: var(--muted); }
+
+  /* Base: menos margem, título menor, campos com 16px (o iPhone não dá zoom) e toques de 44px */
+  .wrap { padding: 16px 12px 48px; gap: 16px; }
+  h1 { font-size: 24px; line-height: 1.2; }
+  input, select, textarea { font-size: 16px; min-height: 44px; padding: 9px 12px; }
+  input[type="checkbox"], input[type="radio"] { min-height: 0; width: 22px; height: 22px; }
+  input[type="file"] { min-height: 0; }
+  textarea { min-height: 110px; }
+  button, .btn { min-height: 44px; padding: 10px 16px; font-size: 15px; }
+  button.link { min-height: 36px; padding: 6px 0; }
+  button.chip { min-height: 38px; padding: 6px 14px; font-size: 14px; }
+  .filtros a { padding: 8px 14px; font-size: 14px; }
+  .form { padding: 14px 12px; }
+  .summary { padding: 16px 14px; }
+  .cabecalho { gap: 12px; }
+
+  /* Topo: marca e "Sair" numa linha; as telas numa faixa que rola para o lado */
+  .topbar .inner { padding: 8px 12px 0; gap: 4px 12px; }
+  .topbar .usuario { order: 2; }
+  .topbar nav { order: 3; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; gap: 2px; padding-bottom: 8px; margin: 0 -12px; padding-left: 12px; padding-right: 12px; scrollbar-width: none; }
+  .topbar nav::-webkit-scrollbar { display: none; }
+  .topbar nav a { white-space: nowrap; padding: 10px 12px; font-size: 15px; }
+
+  /* Tarefas: o quadro vira colunas lado a lado que se deslizam com o dedo */
+  .board.quadro { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 86%; overflow-x: auto; scroll-snap-type: x mandatory; margin: 0 -12px; padding: 4px 12px 8px; scroll-padding: 0 12px; }
+  .board.quadro .col { scroll-snap-align: start; }
+  .card.tarefa .mudar-status { min-height: 44px; font-size: 16px; }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tile .n { font-size: 24px; }
+
+  /* Time de agentes: agentes numa faixa para o lado, kanban com colunas largas que se deslizam */
+  .time-topo-dir { width: 100%; justify-content: space-between; }
+  .agentes-faixa { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; margin: 0 -12px; padding: 0 12px 4px; scroll-padding: 0 12px; }
+  .agente-chip { flex: 0 0 78%; scroll-snap-align: start; }
+  .kcards.linha { grid-template-columns: minmax(0, 1fr); }
+  .kanban-rolagem { margin: 0 -12px; padding: 0 0 8px; scroll-snap-type: x mandatory; scroll-padding: 0 12px; }
+  .kanban { grid-template-columns: repeat(var(--cols), 80vw); min-width: 0; width: max-content; padding: 4px 12px; }
+  .kcol { scroll-snap-align: start; min-height: 220px; }
+  .kcard-link { padding: 12px; }
+
+  /* Próxima atualização: botões ocupam a linha toda */
+  .atu-compacta { padding: 8px 12px; }
+  .atu-resumo { flex-basis: 100%; }
+  .atu-acoes { width: 100%; }
+  .atu-acoes button:not(.link) { flex: 1 1 100%; min-height: 46px; padding: 10px 14px; font-size: 15px; }
+  .atu-toggle { min-height: 36px; display: inline-flex; align-items: center; }
+
+  /* Tarefa: quando é a sua vez, o bloco do time sobe para logo depois do título */
+  .pagina-tarefa > * { order: 2; }
+  .pagina-tarefa > p.small:first-child, .pagina-tarefa > .cabecalho, .pagina-tarefa > .erro, .pagina-tarefa > .bloco-partes { order: 0; }
+  .pagina-tarefa > .agentes-tarefa.sua-vez { order: 1; }
+  .decisao { padding: 14px 12px; }
+  .decisao .acoes button, .agentes-tarefa .acoes button { flex: 1 1 100%; }
+  .historico::before { left: 13px; }
+  .msg { grid-template-columns: 28px minmax(0, 1fr); gap: 8px; }
+  .msg-avatar { width: 28px; height: 28px; font-size: 13px; }
+  .msg-avatar.agente { font-size: 15px; }
+  .msg-topo { padding: 8px 10px; }
+  .msg-corpo { padding: 12px; }
+  .msg-recolhida > summary { padding: 12px; }
+  .marco-texto { margin-left: 0; }
+  .anexos-imagens { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .anexos-arquivos a { max-width: 100%; }
+  .anexo-tirar button, .anexos-escolhidos .tirar { width: 32px; height: 32px; min-height: 0; }
+
+  /* Diretores: o selo vai para cima do texto, sem espremer a lista */
+  .checks.linhas li { flex-direction: column; gap: 4px; }
+  .checks.linhas .badge { align-self: flex-start; }
+  .saude-blocos { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .saude-bloco { padding: 10px; }
+  .saude-bloco .n { font-size: 24px; }
+
+  /* Tabelas de Usuários e Áreas viram cartões empilhados */
+  .tabela-usuarios thead { display: none; }
+  .tabela-usuarios, .tabela-usuarios tbody, .tabela-usuarios tr, .tabela-usuarios td { display: block; width: 100% !important; }
+  .tabela-usuarios tr { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .tabela-usuarios td { border: 0; padding: 4px 0; min-width: 0 !important; }
+  .tabela-usuarios form > input, .tabela-usuarios form > select { flex: 1 1 140px; min-width: 0 !important; width: auto !important; }
+  .tabela-usuarios form > input[name="nome"] { flex-basis: 100%; }
+  .tabela-usuarios form > input[type="number"] { flex: 0 0 88px; }
+  .summary.rolagem { overflow-x: visible; }
+
+  /* Decisões */
+  .lista .item { padding: 12px; gap: 6px 10px; }
+  .contador-decisoes { width: 100%; }
+  dialog.janela { padding: 16px; }
+
+  /* Itens que abrem e fecham, e links pequenos: área de toque maior */
+  details > summary, .grupo-tarefas summary { padding-top: 10px; padding-bottom: 10px; }
+  .agente-txt a { display: block; padding: 6px 0; }
+}
