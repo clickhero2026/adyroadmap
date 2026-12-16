@@ -444,6 +444,50 @@ test("lote: tarefa que não coube continua aprovada esperando o próximo pacote;
   assert.equal((await sql`SELECT status FROM atualizacoes WHERE id = ${aid2}`)[0].status, "cancelada");
 });
 
+test("lote (15/12): pacote pronto hoje não é desmontado por aprovação nova; publicar agora sobe sem esperar o dia", async () => {
+  await limparAtualizacoes();
+  const [a, b] = [await naHomologacao(141), await naHomologacao(142)];
+  const agora = new Date();
+  // Hoje é dia de atualização, o dia todo (para o teste não depender do relógio).
+  const agenda = { dias: [0, 1, 2, 3, 4, 5, 6], horaMontar: 0, horaPublicar: 24 };
+  await d.mandarParaAtualizacao(a, "Rafael");
+  let r = await d.acaoDaAtualizacao(agora, agenda);
+  assert.equal(r.acao, "montar");
+  const aid = r.atualizacao.id;
+  await d.resultadoDaAtualizacao(aid, { status: "montando" });
+  await d.resultadoDaAtualizacao(aid, { status: "pronta", link: "https://github.com/o/r/pull/400" });
+
+  // Chega outra aprovação: o pacote pronto fica como está e ela espera.
+  await d.mandarParaAtualizacao(b, "Rafael");
+  assert.deepEqual(await d.acaoDaAtualizacao(agora, agenda), { acao: null });
+  let p = await d.painelDaAtualizacao();
+  assert.equal(p.aberta.status, "pronta");
+  assert.deepEqual(p.aberta.tarefas.map((x) => x.id), [a]);
+  assert.deepEqual(p.esperando.map((x) => x.id), [b]);
+
+  // Montou, mas os testes na VPS falharam: para, com o link do PR guardado.
+  await d.montarAtualizacaoAgora(); // "Juntar ao pacote acima": o Rafael pediu, então remonta com as duas
+  r = await d.acaoDaAtualizacao(agora, agenda);
+  assert.deepEqual(r.tarefas.map((x) => x.id), [a, b]);
+  await d.resultadoDaAtualizacao(aid, { status: "montando" });
+  await d.resultadoDaAtualizacao(aid, { status: "travada", erro: "Os testes na VPS falharam", link: "https://github.com/o/r/pull/401" });
+  p = await d.painelDaAtualizacao();
+  assert.equal(p.aberta.status, "travada");
+  assert.equal(p.aberta.link, "https://github.com/o/r/pull/401");
+
+  // Tentar de novo, pronta, e a exceção: publicar agora (qualquer dia), sem esperar terça ou sexta.
+  await d.montarAtualizacaoAgora();
+  await d.resultadoDaAtualizacao(aid, { status: "montando" });
+  await d.resultadoDaAtualizacao(aid, { status: "pronta", link: "https://github.com/o/r/pull/402" });
+  await d.aprovarAtualizacao(aid, "Rafael", SP("2026-12-16T10:00:00"), undefined, true);
+  p = await d.painelDaAtualizacao();
+  assert.equal(new Date(p.aberta.janela).toISOString(), SP("2026-12-16T10:00:00").toISOString());
+  r = await d.acaoDaAtualizacao(SP("2026-12-16T10:01:00"));
+  assert.equal(r.acao, "publicar");
+  assert.equal(r.atualizacao.link, "https://github.com/o/r/pull/402");
+  await d.resultadoDaAtualizacao(aid, { status: "publicada" });
+});
+
 test("guardada: sai da vez do Rafael e da atualização até o grupo ficar pronto", async () => {
   await limparAtualizacoes();
   await sql`UPDATE tarefas SET etapa_agente = NULL WHERE etapa_agente = 'guardada'`;

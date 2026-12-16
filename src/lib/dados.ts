@@ -867,6 +867,10 @@ async function juntarNoPacote(agora = new Date(), forcar = false): Promise<numbe
   let a = await atualizacaoAberta();
   // Já aprovada (ou um agente montando agora): as novas esperam a próxima, para não mexer no que o Rafael aprovou.
   if (a && (a.status === "aprovada" || a.status === "montando")) return null;
+  // 15/12: pacote pronto hoje não é desmontado a cada nova aprovação (antes, cada uma remontava tudo e o pacote
+  // não ficava pronto nunca). As novas esperam o próximo; o Rafael junta na hora com "Juntar ao pacote acima".
+  // Pacote pronto de outro dia (não aprovado) recebe as novas no meio-dia do dia de atualização, como antes.
+  if (a && a.status === "pronta" && !forcar && agoraSP(new Date(a.atualizada_em)).data === agoraSP(agora).data) return null;
   const sql = db();
   if (!a) {
     const [nova] = await sql<{ id: number }[]>`INSERT INTO atualizacoes (status) VALUES ('montar') RETURNING id`;
@@ -989,7 +993,15 @@ export async function resultadoDaAtualizacao(id: number, d: ResultadoAtualizacao
   if (novo === "travada") {
     const erro = texto(d.erro, 5000);
     if (!erro) throw new ErroValidacao("Explique por que a atualização parou");
-    await mudarAtualizacao(id, { status: "travada", erro, tecnico: texto(d.tecnico, 20000) ?? a.tecnico });
+    // 15/12: o PR pode já existir (montou, mas os testes na VPS falharam): guarda o link e o resumo para o Rafael ver.
+    const prLink = link(d.link);
+    await mudarAtualizacao(id, {
+      status: "travada",
+      erro,
+      tecnico: texto(d.tecnico, 20000) ?? a.tecnico,
+      ...(prLink && PR_GITHUB.test(prLink) ? { link: prLink } : {}),
+      ...(texto(d.resumo, 20000) ? { resumo: texto(d.resumo, 20000) } : {}),
+    });
     return;
   }
 
@@ -1043,11 +1055,21 @@ export async function montarAtualizacaoAgora() {
   }
 }
 
-/** Rafael aprova o pacote: o orquestrador faz o merge no próximo horário (terça ou sexta, 22h), se os testes passarem. */
-export async function aprovarAtualizacao(id: number, autor: string, agora = new Date(), agenda: AgendaAtualizacao = AGENDA_ATUALIZACAO) {
+/**
+ * Rafael aprova o pacote: o orquestrador faz o merge no próximo horário (terça ou sexta, 22h), se os testes passarem.
+ * `agoraMesmo` (15/12, exceção pedida pelo Rafael): sobe assim que os testes passarem, em qualquer dia e hora.
+ */
+export async function aprovarAtualizacao(
+  id: number,
+  autor: string,
+  agora = new Date(),
+  agenda: AgendaAtualizacao = AGENDA_ATUALIZACAO,
+  agoraMesmo = false,
+) {
   const a = await buscarAtualizacao(id);
   if (a.status !== "pronta") throw new ErroValidacao("A atualização não está esperando aprovação");
-  await mudarAtualizacao(id, { status: "aprovada", aprovada_por: texto(autor, 60), aprovada_em: db()`now()`, janela: proximaJanela(agora, agenda) });
+  const janela = agoraMesmo ? agora : proximaJanela(agora, agenda);
+  await mudarAtualizacao(id, { status: "aprovada", aprovada_por: texto(autor, 60), aprovada_em: db()`now()`, janela });
 }
 
 /** Rafael desiste da aprovação antes do horário: o pacote volta a esperar. */
