@@ -41,7 +41,7 @@ export function Guardadas({ grupos }: { grupos: GrupoGuardado[] }) {
             <ul className="atu-lista">
               {g.guardadas.map((t) => (
                 <li key={t.id}>
-                  <Link href={`/app/tarefas/${t.id}?voltar=/app/time`}>{t.titulo}</Link>
+                  <Link prefetch={false} href={`/app/tarefas/${t.id}?voltar=/app/time`}>{t.titulo}</Link>
                 </li>
               ))}
             </ul>
@@ -51,7 +51,7 @@ export function Guardadas({ grupos }: { grupos: GrupoGuardado[] }) {
                 {g.faltam.map((f, i) => (
                   <span key={f.id}>
                     {i > 0 && " · "}
-                    <Link href={`/app/tarefas/${f.id}?voltar=/app/time`}>{f.titulo}</Link>
+                    <Link prefetch={false} href={`/app/tarefas/${f.id}?voltar=/app/time`}>{f.titulo}</Link>
                   </span>
                 ))}
               </p>

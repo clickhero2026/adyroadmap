@@ -12,6 +12,13 @@ import { acaoPausarAgentes } from "../actions";
 // O orquestrador dá sinal de vida a cada volta (10 min). Sem sinal por 25 min, avisa.
 const LIMITE_MIN = 25;
 
+// 19/12 (Rafael achou a tela lenta): com 100+ tarefas numa coluna, cada atualização da tela redesenhava
+// centenas de cartões. Cada coluna mostra no máximo este tanto; o resto fica no aviso no fim da coluna.
+// "Conferir em produção" já tem a lista completa (com as caixinhas) no bloco da próxima atualização.
+const MAX_CARTOES = 12;
+// Tela aberta o dia todo: atualiza a cada 30 s (antes 10 s), e só com a aba à vista.
+const ATUALIZAR_S = 30;
+
 const ICONE_AGENTE: Record<string, string> = { orquestrador: "🧭", backend: "🛠️", frontend: "🎨", revisor: "🔍", testador: "🧪" };
 
 // O que o Rafael faz em cada etapa que espera por ele.
@@ -30,7 +37,7 @@ function Cartao({ t, humano }: { t: TarefaDoTime; humano: boolean }) {
   const atrasada = t.prazo && t.prazo < hoje && t.status !== "concluida";
   return (
     <li className={`kcard${humano ? " humano" : ""}${t.etapa_agente === "bloqueado" ? " travada" : ""}`}>
-      <Link href={`/app/tarefas/${t.id}?voltar=/app/time`} className="kcard-link">
+      <Link prefetch={false} href={`/app/tarefas/${t.id}?voltar=/app/time`} className="kcard-link">
         <span className="kcard-objetivo">{t.objetivo_nome}</span>
         <span className="kcard-titulo">{t.titulo}</span>
         <span className="kcard-meta">
@@ -91,7 +98,7 @@ export default async function Time({ searchParams }: { searchParams: Promise<{ e
 
   return (
     <div className="wrap time" style={{ maxWidth: 1480 }}>
-      <AtualizarSozinho segundos={10} />
+      <AtualizarSozinho segundos={ATUALIZAR_S} />
       <header className="cabecalho">
         <div>
           <h1>Time de agentes</h1>
@@ -145,7 +152,7 @@ export default async function Time({ searchParams }: { searchParams: Promise<{ e
                 <span className="small muted">{a.tarefa_id ? "trabalhando" : "livre"}</span>
               </b>
               {a.tarefa_id ? (
-                <Link href={`/app/tarefas/${a.tarefa_id}?voltar=/app/time`} className="small" title={a.acao ?? undefined}>
+                <Link prefetch={false} href={`/app/tarefas/${a.tarefa_id}?voltar=/app/time`} className="small" title={a.acao ?? undefined}>
                   {a.acao ?? a.tarefa_titulo}
                 </Link>
               ) : (
@@ -178,6 +185,10 @@ export default async function Time({ searchParams }: { searchParams: Promise<{ e
         <ol className="kanban" style={{ ["--cols" as string]: FLUXO_AGENTES.length }}>
           {FLUXO_AGENTES.map((c, i) => {
             const lista = porColuna.get(c.chave)!;
+            // As colunas que esperam o Rafael mostram tudo, menos a de conferir (a lista completa está acima).
+            const limitar = !c.humano || c.chave === "conferir";
+            const visiveis = limitar ? lista.slice(0, MAX_CARTOES) : lista;
+            const resto = lista.length - visiveis.length;
             return (
               <li key={c.chave} className={`kcol k-${c.chave}${c.humano ? " humano" : ""}${c.humano && lista.length ? " com-itens" : ""}`}>
                 <header className="kcol-topo">
@@ -191,9 +202,18 @@ export default async function Time({ searchParams }: { searchParams: Promise<{ e
                 {c.humano && <div className="kcol-selo">Sua vez</div>}
                 {lista.length ? (
                   <ul className="kcards">
-                    {lista.map((t) => (
+                    {visiveis.map((t) => (
                       <Cartao key={t.id} t={t} humano={c.humano} />
                     ))}
+                    {resto > 0 && (
+                      <li className="kmais small muted">
+                        {c.chave === "conferir"
+                          ? `E mais ${resto}. A lista completa, para marcar e confirmar, está em “conferir”, no bloco Próxima atualização do app.`
+                          : c.chave === "producao"
+                            ? `E mais ${resto} conferidas nos últimos 14 dias (aparecem as mais recentes).`
+                            : `E mais ${resto}. Veja todas na tela Tarefas.`}
+                      </li>
+                    )}
                   </ul>
                 ) : (
                   <p className="kvazio">{c.humano ? "Nada esperando você" : "—"}</p>
@@ -204,7 +224,7 @@ export default async function Time({ searchParams }: { searchParams: Promise<{ e
         </ol>
       </div>
       <p className="small muted">
-        Para enviar uma tarefa ao time, abra a tarefa, escreva a descrição e use <b>Enviar para os agentes</b>. A tela atualiza sozinha a cada 10 segundos.
+        Para enviar uma tarefa ao time, abra a tarefa, escreva a descrição e use <b>Enviar para os agentes</b>. A tela atualiza sozinha a cada {ATUALIZAR_S} segundos enquanto está aberta na frente.
       </p>
     </div>
   );
