@@ -1148,10 +1148,56 @@ export async function tirarDaAtualizacao(id: number, autor: string) {
 export async function desfazerAtualizacao(id: number) {
   const a = await buscarAtualizacao(id);
   if (a.status !== "publicada") throw new ErroValidacao("Só dá para desfazer uma atualização publicada");
+  if (a.tecnico === PUBLICADA_POR_FORA) {
+    throw new ErroValidacao("Esta atualização subiu por fora do painel (a homologação inteira). Desfazer pelo painel não é possível");
+  }
   if (!a.publicada_em || Date.now() - new Date(a.publicada_em).getTime() > DESFAZER_DIAS * 86400_000) {
     throw new ErroValidacao(`Só dá para desfazer pelo painel nos primeiros ${DESFAZER_DIAS} dias`);
   }
   await mudarAtualizacao(id, { status: "desfazer", erro: null });
+}
+
+/** Marca da atualização que subiu por um PR feito à mão (não dá para desfazer pelo painel). */
+export const PUBLICADA_POR_FORA = "publicada_por_fora";
+
+/**
+ * 19/12 (Rafael): a homologação inteira subiu para produção por um PR feito à mão (fora do orquestrador).
+ * Dá o pacote aberto (ou um novo) como publicado com o link desse PR. Todas as tarefas que esperavam
+ * produção (aprovadas na próxima atualização e guardadas até o grupo ficar pronto) entram nele e vão para
+ * "Conferir em produção". O orquestrador não faz nada com um pacote publicado. Desfazer pelo painel fica
+ * bloqueado: seria reverter a homologação inteira.
+ */
+export async function publicadaPorFora(prLink: unknown, autor: string) {
+  const l = link(prLink);
+  if (!l || !PR_GITHUB.test(l)) throw new ErroValidacao("Informe o link do PR que subiu para produção");
+  const sql = db();
+  let a = await atualizacaoAberta();
+  if (a?.status === "montando") throw new ErroValidacao("Um agente está montando a atualização agora. Espere ele terminar e tente de novo");
+  if (!a) {
+    const [nova] = await sql<{ id: number }[]>`INSERT INTO atualizacoes (status) VALUES ('montar') RETURNING id`;
+    a = await buscarAtualizacao(nova.id);
+  }
+  const tarefas = await sql<{ id: number }[]>`
+    SELECT id FROM tarefas WHERE etapa_agente IN ('na_atualizacao', 'guardada') ORDER BY id`;
+  await mudarAtualizacao(a.id, {
+    status: "publicada",
+    link: l,
+    publicada_em: sql`now()`,
+    erro: null,
+    tecnico: PUBLICADA_POR_FORA,
+    resumo: `Subiu por fora do painel: ${autor} fez o merge do PR à mão (${l}).`,
+  });
+  // Tarefa que estava no pacote mas já saiu do fluxo por outro caminho fica fora da lista.
+  await sql`UPDATE tarefas SET atualizacao_id = NULL
+    WHERE atualizacao_id = ${a.id} AND (etapa_agente IS NULL OR etapa_agente NOT IN ('na_atualizacao', 'guardada'))`;
+  for (const x of tarefas) {
+    const t = await tarefaComAgentes(x.id);
+    await sql`UPDATE tarefas SET atualizacao_id = ${a.id}, fora_motivo = NULL, fora_em = NULL WHERE id = ${t.id}`;
+    await mudarEtapa(t, "conferir_producao", { agente: null });
+    await registrarEvento(t.id, autor, "registro",
+      `Subiu para produção junto com a homologação inteira (${l}).\n\nConfira no ady de verdade. Se estiver tudo certo, confirme aqui ou na lista da tela Time. Se algo deu errado, peça ajuste.`);
+  }
+  return { id: a.id, tarefas: tarefas.length };
 }
 
 /** Confere em produção várias tarefas de uma vez (lista da tela Time). */

@@ -14,6 +14,7 @@ import {
   acaoConfirmarVarias,
   acaoDesfazerAtualizacao,
   acaoMontarAtualizacao,
+  acaoPublicadaPorFora,
   acaoPublicarAgora,
   acaoTestarProducaoVarias,
 } from "@/app/app/actions";
@@ -165,6 +166,19 @@ export function ProximaAtualizacao({ p, conferir }: { p: PainelAtualizacao; conf
         <div className="faixa-travada">
           <b>✋ Parou:</b> {a.erro}
         </div>
+      )}
+      {a && a.status !== "montando" && a.status !== "aprovada" && (
+        <Recolhivel rotulo="abrir" resumo={<span className="muted">Já subiu para produção por fora do painel (merge feito à mão)?</span>}>
+          <form action={acaoPublicadaPorFora} className="atu-por-fora">
+            <Oculto id={a.id} />
+            <p className="small muted">
+              Use só quando o merge para produção já foi feito no GitHub. O pacote vira publicado com esse link, e todas as tarefas
+              aprovadas e guardadas vão para &quot;Conferir em produção&quot;. Não dá para desfazer pelo painel.
+            </p>
+            <input name="link" type="url" required placeholder="https://github.com/.../pull/700" aria-label="Link do PR que subiu" />
+            <button type="submit">Marcar como publicada</button>
+          </form>
+        </Recolhivel>
       )}
 
       {p.esperando.length > 0 && (
