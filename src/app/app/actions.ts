@@ -31,6 +31,7 @@ import {
   aprovarAtualizacao,
   cancelarAprovacaoAtualizacao,
   desfazerAtualizacao,
+  publicadaPorFora,
   confirmarVariasProducao,
   pedirTesteProducao,
   confirmarProducao,
@@ -185,6 +186,10 @@ export async function acaoPublicarAgora(form: FormData) {
 
 export async function acaoCancelarAprovacao(form: FormData) {
   await naAtualizacao(form, (id) => cancelarAprovacaoAtualizacao(id));
+}
+
+export async function acaoPublicadaPorFora(form: FormData) {
+  await naAtualizacao(form, (_id, autor) => publicadaPorFora(form.get("link"), autor));
 }
 
 export async function acaoDesfazerAtualizacao(form: FormData) {

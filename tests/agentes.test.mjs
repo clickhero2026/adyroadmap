@@ -817,3 +817,52 @@ test("consulta dos agentes: filtros por situação, busca e detalhe com principa
   assert.deepEqual((await d.consultarTarefa(mae)).tarefa.subtarefas.map((s) => s.titulo), ["Consulta: parte 2"]);
   assert.equal(await d.consultarTarefa(999999), null);
 });
+
+test("publicada por fora: pacote travado vira publicado e aprovadas + guardadas vão para conferir em produção", async () => {
+  await limparAtualizacoes();
+  const noPacote = await naHomologacao(301);
+  const esperando = await naHomologacao(302);
+  const guardada = await naHomologacao(303);
+  const outra = await naHomologacao(304); // continua só na homologação
+  await d.mandarParaAtualizacao(noPacote, "Rafael");
+  const [pac] = await sql`INSERT INTO atualizacoes (status, erro) VALUES ('travada', 'testes da web') RETURNING id`;
+  await sql`UPDATE tarefas SET atualizacao_id = ${pac.id} WHERE id = ${noPacote}`;
+  await d.mandarParaAtualizacao(esperando, "Rafael");
+  await d.guardarTarefa(guardada, "Rafael");
+
+  await rejeita(d.publicadaPorFora("nada", "Rafael"), /http/);
+  await rejeita(d.publicadaPorFora("https://github.com/o/r", "Rafael"), /link do PR/);
+  const r = await d.publicadaPorFora("https://github.com/o/r/pull/700", "Rafael");
+  assert.deepEqual(r, { id: pac.id, tarefas: 3 });
+
+  const [a] = await sql`SELECT status, link, erro, publicada_em FROM atualizacoes WHERE id = ${pac.id}`;
+  assert.equal(a.status, "publicada");
+  assert.equal(a.link, "https://github.com/o/r/pull/700");
+  assert.equal(a.erro, null);
+  assert.ok(a.publicada_em);
+  for (const id of [noPacote, esperando, guardada]) {
+    const t = await d.buscarTarefa(id);
+    assert.equal(t.etapa_agente, "conferir_producao", `tarefa ${id}`);
+    assert.match((await d.listarEventos(id)).at(-1).texto, /homologação inteira[\s\S]*pull\/700/);
+  }
+  assert.equal((await d.buscarTarefa(outra)).etapa_agente, "em_homologacao");
+  const painel = await d.painelDaAtualizacao();
+  assert.equal(painel.aberta, null);
+  assert.equal(painel.esperando.length, 0);
+  await rejeita(d.desfazerAtualizacao(pac.id), /por fora do painel/);
+
+  await d.confirmarVariasProducao([noPacote, guardada], "Rafael");
+  assert.equal((await d.buscarTarefa(guardada)).status, "concluida");
+});
+
+test("publicada por fora: sem pacote aberto, cria um já publicado", async () => {
+  await limparAtualizacoes();
+  await sql`UPDATE tarefas SET etapa_agente = NULL WHERE etapa_agente = 'guardada'`;
+  const t = await naHomologacao(305);
+  await d.mandarParaAtualizacao(t, "Rafael");
+  await sql`DELETE FROM atualizacoes`;
+  const r = await d.publicadaPorFora("https://github.com/o/r/pull/701", "Rafael");
+  assert.equal(r.tarefas, 1);
+  const [a] = await sql`SELECT status FROM atualizacoes WHERE id = ${r.id}`;
+  assert.equal(a.status, "publicada");
+});
