@@ -22,8 +22,9 @@ import {
 // Tarefas que o robô ainda não testou nesta subida (ou que dá para testar de novo).
 const SEM_TESTE = new Set(["", "pulado", "nao_testou", "falhou", "passou"]);
 
-function SeloTeste({ t }: { t: { teste_producao: string | null } }) {
-  const s = t.teste_producao ? TESTE_PRODUCAO[t.teste_producao] : null;
+// Selo do robô só enquanto a tarefa espera a conferência; depois de confirmada não polui a lista.
+function SeloTeste({ t }: { t: { teste_producao: string | null; etapa_agente: string | null } }) {
+  const s = t.teste_producao && t.etapa_agente === "conferir_producao" ? TESTE_PRODUCAO[t.teste_producao] : null;
   return s ? <span className={`badge ${s.cor}`}>{s.nome}</span> : null;
 }
 
@@ -32,7 +33,7 @@ function ListaTarefas({ tarefas }: { tarefas: TarefaDaAtualizacao[] }) {
     <ul className="atu-lista">
       {tarefas.map((t) => (
         <li key={t.id}>
-          <Link href={`/app/tarefas/${t.id}?voltar=/app/time`}>{t.titulo}</Link> <SeloTeste t={t} />
+          <Link prefetch={false} href={`/app/tarefas/${t.id}?voltar=/app/time`}>{t.titulo}</Link> <SeloTeste t={t} />
           {t.fora_motivo && <span className="muted"> · ficou fora do último pacote: {t.fora_motivo}</span>}
         </li>
       ))}
@@ -40,9 +41,13 @@ function ListaTarefas({ tarefas }: { tarefas: TarefaDaAtualizacao[] }) {
   );
 }
 
-/** "teste em produção: 12 de 13 passaram, 1 falhou" (só tarefas testadas ou na vez do teste). */
+/**
+ * "teste em produção: 12 de 13 passaram, 1 falhou" (só tarefas testadas ou na vez do teste).
+ * 19/12: só conta as que ainda esperam a conferência do Rafael. Depois que ele confirma (ou a tarefa sai
+ * por outro caminho), o resultado do robô não importa mais e o aviso vermelho some.
+ */
 function resumoTeste(tarefas: TarefaDaAtualizacao[]) {
-  const com = tarefas.filter((t) => t.teste_producao && t.teste_producao !== "pulado");
+  const com = tarefas.filter((t) => t.etapa_agente === "conferir_producao" && t.teste_producao && t.teste_producao !== "pulado");
   if (!com.length) return null;
   const conta = (s: string) => com.filter((t) => t.teste_producao === s).length;
   const pendentes = conta("esperando") + conta("testando");
@@ -219,7 +224,7 @@ export function ProximaAtualizacao({ p, conferir }: { p: PainelAtualizacao; conf
                 <li key={t.id}>
                   <label className="atu-check">
                     <input type="checkbox" name="tarefa" value={t.id} defaultChecked={t.teste_producao !== "falhou"} />
-                    <Link href={`/app/tarefas/${t.id}?voltar=/app/time`}>{t.titulo}</Link> <SeloTeste t={t} />
+                    <Link prefetch={false} href={`/app/tarefas/${t.id}?voltar=/app/time`}>{t.titulo}</Link> <SeloTeste t={t} />
                   </label>
                 </li>
               ))}

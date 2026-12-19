@@ -24,17 +24,17 @@ export function Nav({ admin, esperando = 0 }: { admin: boolean; esperando?: numb
   return (
     <nav aria-label="Telas">
       {ITENS.filter(([, , soAdmin]) => admin || !soAdmin).map(([href, nome]) => (
-        <Link key={href} href={href} aria-current={p.startsWith(href) ? "page" : undefined}>
+        <Link key={href} href={href} prefetch={false} aria-current={p.startsWith(href) ? "page" : undefined}>
           {nome}
           {href === "/app/time" && esperando > 0 && <span className="contador"> {esperando}</span>}
         </Link>
       ))}
       {admin && (
-        <Link href="/app/configuracoes" aria-current={emConfig ? "page" : undefined}>
+        <Link href="/app/configuracoes" prefetch={false} aria-current={emConfig ? "page" : undefined}>
           Configurações
         </Link>
       )}
-      <Link href="/" target="_blank">
+      <Link href="/" target="_blank" prefetch={false}>
         Roadmap público ↗
       </Link>
     </nav>
@@ -47,7 +47,7 @@ export function AbasConfiguracoes() {
   return (
     <nav className="filtros abas-config" aria-label="Configurações">
       {CONFIGURACOES.map(([href, nome]) => (
-        <Link key={href} href={href} aria-current={p.startsWith(href)}>
+        <Link key={href} href={href} prefetch={false} aria-current={p.startsWith(href)}>
           {nome}
         </Link>
       ))}
