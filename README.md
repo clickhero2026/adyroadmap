@@ -1,6 +1,6 @@
 # Roadmap do ady
 
-Gestão de tarefas ligada ao roadmap do produto. Uma base, quatro telas:
+Gestão de tarefas ligada ao roadmap do produto. Uma base, estas telas:
 
 | Tela | Endereço | Quem vê |
 | --- | --- | --- |
@@ -8,6 +8,7 @@ Gestão de tarefas ligada ao roadmap do produto. Uma base, quatro telas:
 | Tarefas (dev) | `/app/tarefas` | Sócios, com login |
 | Diretores | `/app/diretores` | Sócios, com login |
 | Roadmap interno | `/app/roadmap` | Sócios, com login |
+| OKRs | `/app/okrs` | Quem tem login (admin e diretor), que também atualiza |
 
 Proposta e regras: https://claude.ai/artifact/SEBBAobtbvLYgoTGdgqxv4
 
@@ -56,9 +57,22 @@ migrations SQL escritas à mão (`npx drizzle-kit generate --custom --name nome`
 
 Usuários: tela **Usuários** (só admin). Perfis:
 - **Admin**: acesso total (tarefas, objetivos, usuários).
-- **Diretor**: só consulta o roadmap interno e a visão dos diretores, sem editar.
+- **Diretor**: só consulta o roadmap interno e a visão dos diretores, sem editar. Nos OKRs e nas Decisões, também escreve.
 
 Pelo console do serviço também funciona: `npm run user:add -- email "Nome" "senha" [admin|diretor]`.
+
+## OKRs dos sócios
+
+A tela `/app/okrs` acompanha o planejamento do ano: MRR contra a meta, com foco no trimestre de hoje, objetivos e
+resultados-chave por área, plano de ação, base estratégica e histórico com autor. Só abre com login.
+
+- **Primeira carga**: um admin cola o “Copiar tudo (JSON)” da página Planejamento OKR. Vale uma vez por ano de plano.
+  Este repositório é público: metas e valores ficam só no banco, nunca no código, nos testes ou nos PRs.
+- **Andamento**: média dos resultados-chave do objetivo, da área ou do plano (views `v_okr_*`). Lembrete e objetivo sem
+  resultado ficam fora da conta.
+- **Barra tracejada do gráfico**: caminho em linha reta até a meta e, depois, até o cenário realista (`src/lib/okrRotulos.ts`).
+  É referência visual, não meta.
+- “Retirar” não apaga do banco, e **Desfazer** volta a última mudança de um item.
 
 ## WhatsApp (resumo para os diretores, demandas e semanal dos sócios)
 
