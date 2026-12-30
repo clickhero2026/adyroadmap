@@ -14,6 +14,7 @@ const ITENS = [
   ["/app/time", "Time", true],
   ["/app/diretores", "Diretores", false],
   ["/app/roadmap", "Roadmap interno", false],
+  ["/app/okrs", "OKRs", false],
   ["/app/decisoes", "Decisões", false],
 ] as const;
 

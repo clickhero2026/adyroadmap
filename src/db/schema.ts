@@ -3,6 +3,7 @@ import {
   boolean,
   customType,
   date,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -12,6 +13,7 @@ import {
   smallint,
   text,
   timestamp,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 export const tipoObjetivo = pgEnum("tipo_objetivo", [
@@ -331,4 +333,121 @@ export const decisaoAnexos = pgTable(
     criadoEm: timestamp("criado_em", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("decisao_anexos_decisao_idx").on(t.decisaoId)],
+);
+
+// ---------- OKRs dos sócios (30/12, Rafael) ----------
+// Planejamento do ano: plano → área → objetivo → resultado-chave, com plano de ação, MRR de cada mês, textos da base
+// estratégica e histórico. As médias ficam nas views v_okr_* (drizzle/0028_okrs.sql). O repositório é público: nenhum valor
+// do planejamento entra no código; os dados chegam pela importação da tela (só admin).
+export const okrPlanos = pgTable("okr_planos", {
+  id: serial("id").primaryKey(),
+  ano: integer("ano").notNull().unique(),
+  nome: text("nome").notNull(),
+  pessoas: text("pessoas").array().notNull().default([]),
+  metaValor: doublePrecision("meta_valor").notNull(), // MRR em reais
+  metaPrazo: date("meta_prazo").notNull(),
+  metaClientes: integer("meta_clientes"),
+  metaTicket: doublePrecision("meta_ticket"),
+  pessimista: doublePrecision("pessimista").notNull(), // MRR em dezembro
+  realista: doublePrecision("realista").notNull(),
+  otimista: doublePrecision("otimista").notNull(),
+  criadoEm: timestamp("criado_em", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const okrAreas = pgTable("okr_areas", {
+  id: serial("id").primaryKey(),
+  planoId: integer("plano_id").notNull().references(() => okrPlanos.id, { onDelete: "cascade" }),
+  nome: text("nome").notNull(),
+  responsavel: text("responsavel"),
+  ordem: integer("ordem").notNull().default(0),
+});
+
+export const okrObjetivos = pgTable("okr_objetivos", {
+  id: serial("id").primaryKey(),
+  areaId: integer("area_id").notNull().references(() => okrAreas.id, { onDelete: "cascade" }),
+  texto: text("texto").notNull(),
+  prazo: date("prazo"),
+  ordem: integer("ordem").notNull().default(0),
+  arquivado: boolean("arquivado").notNull().default(false),
+});
+
+export const okrResultados = pgTable("okr_resultados", {
+  id: serial("id").primaryKey(),
+  objetivoId: integer("objetivo_id").notNull().references(() => okrObjetivos.id, { onDelete: "cascade" }),
+  texto: text("texto").notNull(),
+  pct: smallint("pct").notNull().default(0),
+  status: text("status").notNull().default("nao_comecou"), // nao_comecou | em_andamento | em_risco | concluido
+  proximo: text("proximo"), // próximo passo
+  prazo: date("prazo"),
+  responsavel: text("responsavel"), // nulo = o da área
+  lembrete: boolean("lembrete").notNull().default(false), // anotação que ainda não dá para medir: fora da média
+  ordem: integer("ordem").notNull().default(0),
+  arquivado: boolean("arquivado").notNull().default(false),
+  atualizadoEm: timestamp("atualizado_em", { withTimezone: true }),
+  atualizadoPor: text("atualizado_por"),
+});
+
+export const okrAcoes = pgTable("okr_acoes", {
+  id: serial("id").primaryKey(),
+  planoId: integer("plano_id").notNull().references(() => okrPlanos.id, { onDelete: "cascade" }),
+  areaId: integer("area_id").references(() => okrAreas.id, { onDelete: "set null" }),
+  resultadoId: integer("resultado_id").references(() => okrResultados.id, { onDelete: "set null" }),
+  texto: text("texto").notNull(),
+  quem: text("quem").array().notNull().default([]),
+  status: text("status").notNull().default("nao_comecou"),
+  prioridade: smallint("prioridade"), // 1 alta, 2 média, 3 baixa
+  mes: text("mes"), // AAAA-MM
+  frequencia: text("frequencia"),
+  porque: text("porque"),
+  como: text("como"),
+  quanto: text("quanto"),
+  arquivado: boolean("arquivado").notNull().default(false),
+  atualizadoEm: timestamp("atualizado_em", { withTimezone: true }),
+  atualizadoPor: text("atualizado_por"),
+});
+
+export const okrMrr = pgTable(
+  "okr_mrr",
+  {
+    id: serial("id").primaryKey(),
+    planoId: integer("plano_id").notNull().references(() => okrPlanos.id, { onDelete: "cascade" }),
+    mes: text("mes").notNull(), // AAAA-MM
+    valor: doublePrecision("valor").notNull(),
+    clientes: integer("clientes"),
+    arquivado: boolean("arquivado").notNull().default(false),
+    atualizadoEm: timestamp("atualizado_em", { withTimezone: true }),
+    atualizadoPor: text("atualizado_por"),
+  },
+  (t) => [uniqueIndex("okr_mrr_mes_idx").on(t.planoId, t.mes)],
+);
+
+export const okrTextos = pgTable(
+  "okr_textos",
+  {
+    id: serial("id").primaryKey(),
+    planoId: integer("plano_id").notNull().references(() => okrPlanos.id, { onDelete: "cascade" }),
+    chave: text("chave").notNull(), // ver BASE em src/lib/okrRotulos.ts
+    texto: text("texto").notNull().default(""),
+    atualizadoEm: timestamp("atualizado_em", { withTimezone: true }),
+    atualizadoPor: text("atualizado_por"),
+  },
+  (t) => [uniqueIndex("okr_textos_chave_idx").on(t.planoId, t.chave)],
+);
+
+export const okrHistorico = pgTable(
+  "okr_historico",
+  {
+    id: serial("id").primaryKey(),
+    planoId: integer("plano_id").notNull().references(() => okrPlanos.id, { onDelete: "cascade" }),
+    em: timestamp("em", { withTimezone: true }).notNull().defaultNow(),
+    autor: text("autor").notNull(),
+    acao: text("acao").notNull(), // criou | atualizou | retirou | desfez | importou
+    tipo: text("tipo").notNull(),
+    registroId: integer("registro_id"),
+    nome: text("nome").notNull(),
+    mudancas: jsonb("mudancas").$type<{ campo: string; de: string; para: string }[]>().notNull().default([]),
+    antes: jsonb("antes").$type<Record<string, unknown> | null>(), // valores anteriores, para desfazer
+    desfeito: boolean("desfeito").notNull().default(false),
+  },
+  (t) => [index("okr_historico_plano_idx").on(t.planoId, t.em)],
 );
